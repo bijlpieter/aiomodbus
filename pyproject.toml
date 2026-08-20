@@ -1,0 +1,8 @@
+[project]
+name = "aiomb"
+version = "0.2.0"
+description = "Simple asyncio compatible modbus TCP client and server"
+authors = [{ name = "Pieter Bijl", email = "bijlpieter@on.github.com" }]
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.14.0"
