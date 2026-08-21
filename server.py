@@ -2,4 +2,7 @@ import asyncio
 
 from aiomb.server import AIOModbusServer
 
-asyncio.run(AIOModbusServer().serve())
+try:
+    asyncio.run(AIOModbusServer().serve())
+except KeyboardInterrupt:
+    pass

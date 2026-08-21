@@ -6,6 +6,7 @@ from aiomb.exception import (
     IllegalDataValueException,
     IllegalFunctionException,
     ModbusException,
+    ServerResponseError,
 )
 from aiomb.util import Decoder, PrettyRepr, pack_bits, subclasses, unpack_bits
 
@@ -20,7 +21,7 @@ class ModbusResponse(PrettyRepr):
     def decode_response(cls, data: bytes) -> Self:
         raise NotImplementedError
 
-    def to_response_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         raise NotImplementedError
 
 
@@ -31,14 +32,19 @@ class ReadBitsResponse(ModbusResponse):
     @classmethod
     def decode_response(cls, data: bytes, quantity: int = 1) -> Self:
         if not data:
-            raise ValueError("Invalid response data")
+            raise ServerResponseError(
+                "Server sent invalid response data, no bytes received"
+            )
         byte_count = data[0]
         if len(data) != 1 + byte_count:
-            raise ValueError(f"Byte count mismatch ({data[0]=}, {len(data)=})")
+            raise ServerResponseError(
+                f"Server sent a byte count mismatch: len(data) != 1 + byte_count"
+                f" ({len(data)} != 1 + {byte_count})"
+            )
         values = unpack_bits(data[1:], quantity)
         return cls(values=values)
 
-    def to_response_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         bits = pack_bits(self.values)
         byte_count = len(bits)
         start = struct.pack(
@@ -71,13 +77,18 @@ class ReadRegistersResponse(ModbusResponse):
     @classmethod
     def decode_response(cls, data: bytes) -> Self:
         if not data:
-            raise ValueError("Invalid response data")
+            raise ServerResponseError(
+                "Server sent invalid response data, no bytes received"
+            )
         byte_count = data[0]
         if len(data) != 1 + byte_count:
-            raise ValueError("Byte count mismatch")
+            raise ServerResponseError(
+                f"Server sent a byte count mismatch: len(data) != 1 + byte_count"
+                f" ({len(data)} != 1 + {byte_count})"
+            )
         return cls(values=data[1:])
 
-    def to_response_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         byte_count = len(self.values)
         start = struct.pack(
             ">BB",
@@ -103,11 +114,13 @@ class WriteSingleResponse(ModbusResponse):
     @classmethod
     def decode_response(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise ValueError(f"Invalid response data length: {len(data)}")
+            raise ServerResponseError(
+                f"Server sent invalid response, length should be 4, but is: {len(data)}"
+            )
         address, value = struct.unpack(">HH", data)
         return cls(address, value)
 
-    def to_response_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         return struct.pack(">BHH", self.FUNCTION_CODE, self.address, self.value)
 
     def __eq__(self, other: object) -> bool:
@@ -124,11 +137,13 @@ class WriteMultipleResponse(ModbusResponse):
     @classmethod
     def decode_response(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise ValueError(f"Invalid response data length: {len(data)}")
+            raise ServerResponseError(
+                f"Server sent invalid response, length should be 4, but is: {len(data)}"
+            )
         address, quantity = struct.unpack(">HH", data)
         return cls(address, quantity)
 
-    def to_response_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         return struct.pack(">BHH", self.FUNCTION_CODE, self.address, self.quantity)
 
     def __eq__(self, other: object) -> bool:
@@ -159,10 +174,15 @@ class ModbusRequest[R: ModbusResponse](PrettyRepr):
 
     def decode_response(self, data: bytes) -> R:
         if len(data) == 0:
-            raise ValueError("Empty request data")
+            raise ServerResponseError(
+                "Server sent invalid response data, no bytes received"
+            )
         fc = data[0]
         if fc & ~0x80 != self.FUNCTION_CODE:
-            raise ValueError(f"Function code mismatch: {fc} != {self.FUNCTION_CODE}")
+            raise ValueError(
+                f"Function code mismatch: {fc} (received)"
+                f" != {self.FUNCTION_CODE} (expected)"
+            )
         if fc & 0x80:
             raise ModbusException.from_bytes(data)
         return self._decode_response(data[1:])
@@ -177,13 +197,15 @@ class ModbusRequest[R: ModbusResponse](PrettyRepr):
     def decode_request(cls, data: bytes) -> Self:
         raise NotImplementedError
 
-    def to_request_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         raise NotImplementedError
 
     @staticmethod
     def parse_request(data: bytes) -> ModbusRequest:
         if len(data) == 0:
-            raise IllegalFunctionException(0, "Empty request data")
+            raise IllegalFunctionException(
+                0, "Client sent invalid request data, no bytes received"
+            )
         fc = data[0]
         cls = FC_TO_CLS.get(fc)
         if not cls:
@@ -191,40 +213,41 @@ class ModbusRequest[R: ModbusResponse](PrettyRepr):
         return cls.decode_request(data[1:])
 
 
-class ReadRequest[R: ModbusResponse](ModbusRequest[R]):
+class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R]):
     MAX_QUANTITY: int
 
-    def __init__(self, starting_address: int, quantity: int) -> None:
+    def __init__(self, address: int, quantity: int) -> None:
         if not (1 <= quantity <= self.MAX_QUANTITY):
             raise IllegalFunctionException(
                 self.FUNCTION_CODE, f"not (1 <= quantity <= {self.MAX_QUANTITY})"
             )
-        if not (0 <= starting_address <= 0xFFFF):
+        if not (0 <= address <= 0xFFFF):
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= starting_address <= 0xFFFF)"
+                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
-        if starting_address + quantity > 0xFFFF:
+        if address + quantity > 0xFFFF:
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "starting_address + quantity > 0xFFFF"
+                self.FUNCTION_CODE, "address + quantity > 0xFFFF"
             )
 
-        self.starting_address = starting_address
+        self.address = address
         self.quantity = quantity
 
     def range(self) -> range:
-        return range(self.starting_address, self.starting_address + self.quantity)
+        return range(self.address, self.address + self.quantity)
 
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise IllegalFunctionException(cls.FUNCTION_CODE)
-        starting_address, quantity = struct.unpack(">HH", data)
-        return cls(starting_address, quantity)
+            raise IllegalFunctionException(
+                cls.FUNCTION_CODE,
+                "Client sent invalid request data, length should be 4",
+            )
+        address, quantity = struct.unpack(">HH", data)
+        return cls(address, quantity)
 
-    def to_request_bytes(self) -> bytes:
-        return struct.pack(
-            ">BHH", self.FUNCTION_CODE, self.starting_address, self.quantity
-        )
+    def to_bytes(self) -> bytes:
+        return struct.pack(">BHH", self.FUNCTION_CODE, self.address, self.quantity)
 
 
 class ReadBits[R: ReadBitsResponse](ReadRequest[R]):
@@ -236,7 +259,10 @@ class ReadBits[R: ReadBitsResponse](ReadRequest[R]):
     def decode_response(self, data: bytes) -> R:
         out = super().decode_response(data)
         if len(out.values) != self.quantity:
-            raise ValueError("Values length does not match request quantity")
+            raise ServerResponseError(
+                f"Values length does not match request quantity "
+                f"{len(out.values)} (received) != {self.quantity} (expected)"
+            )
         return out
 
     def dummy_response(self) -> R:
@@ -244,7 +270,10 @@ class ReadBits[R: ReadBitsResponse](ReadRequest[R]):
 
     def make_response(self, values: list[bool]) -> R:
         if len(values) != self.quantity:
-            raise ValueError("Values length does not match request quantity")
+            raise ValueError(
+                f"Values length does not match request quantity "
+                f"{len(values)} (received) != {self.quantity} (expected)"
+            )
         return self.RESPONSE(values=values)
 
 
@@ -253,8 +282,12 @@ class ReadRegisters[R: ReadRegistersResponse](ReadRequest[R]):
 
     def decode_response(self, data: bytes) -> R:
         out = super().decode_response(data)
-        if len(out.values) != self.quantity * 2:
-            raise ValueError("Values length does not match request quantity")
+        expected = self.quantity * 2
+        if len(out.values) != expected:
+            raise ServerResponseError(
+                f"Values length does not match request quantity "
+                f"{len(out.values)} (received) != {expected} (expected)"
+            )
         return out
 
     def dummy_response(self) -> R:
@@ -263,8 +296,12 @@ class ReadRegisters[R: ReadRegistersResponse](ReadRequest[R]):
         )
 
     def make_response(self, values: bytes) -> R:
-        if len(values) != self.quantity * 2:
-            raise ValueError("Values length does not match request quantity")
+        expected = self.quantity * 2
+        if len(values) != expected:
+            raise ValueError(
+                f"Values length does not match request quantity "
+                f"{len(values)} (received) != {expected} (expected)"
+            )
         return self.RESPONSE(values=values)
 
 
@@ -297,8 +334,10 @@ class WriteRequest[R: ModbusResponse](ModbusRequest[R]):
 
     def decode_response(self, data: bytes) -> R:
         out = super().decode_response(data)
-        if out != self.expected_response():
-            raise ValueError("Values length does not match request quantity")
+        expected = self.expected_response()
+        if out != expected:
+            msg = f"Response does not match expected reply ({out!r} != {expected!r})"
+            raise ServerResponseError(msg)
         return out
 
 
@@ -323,13 +362,13 @@ class WriteSingleCoil(WriteRequest[WriteSingleCoilResponse]):
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise IllegalFunctionException(cls.FUNCTION_CODE)
+            raise IllegalFunctionException(cls.FUNCTION_CODE, "Not exactly 4 bytes")
         address, value = struct.unpack(">HH", data)
         if value not in (0x0000, cls.SET_COIL_VALUE):
             raise IllegalDataValueException(cls.FUNCTION_CODE, "Invalid coil value")
         return cls(address, value == cls.SET_COIL_VALUE)
 
-    def to_request_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         value = self.SET_COIL_VALUE if self.value else 0x0000
         return struct.pack(">BHH", self.FUNCTION_CODE, self.address, value)
 
@@ -361,7 +400,7 @@ class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
         address, value = struct.unpack(">H2s", data)
         return cls(address, value)
 
-    def to_request_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         return struct.pack(">BH2s", self.FUNCTION_CODE, self.address, self.value)
 
 
@@ -369,53 +408,59 @@ class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
     FUNCTION_CODE = 15
     RESPONSE = WriteMultipleCoilsResponse
 
-    def __init__(self, starting_address: int, values: list[bool]) -> None:
+    def __init__(self, address: int, values: list[bool]) -> None:
         quantity = len(values)
         if not (1 <= quantity <= 0x07B0):
             raise IllegalFunctionException(
                 self.FUNCTION_CODE, "not (1 <= quantity <= 0x07B0)"
             )
-        if not (0 <= starting_address <= 0xFFFF):
+        if not (0 <= address <= 0xFFFF):
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= starting_address <= 0xFFFF)"
+                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
-        if starting_address + quantity > 0xFFFF:
+        if address + quantity > 0xFFFF:
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "starting_address + quantity > 0xFFFF"
+                self.FUNCTION_CODE, "address + quantity > 0xFFFF"
             )
 
-        self.starting_address = starting_address
+        self.address = address
         self.values = values
 
     def range(self) -> range:
-        return range(self.starting_address, self.starting_address + len(self.values))
+        return range(self.address, self.address + len(self.values))
 
     def to_dict(self) -> dict[int, bool]:
-        return dict(enumerate(self.values, start=self.starting_address))
+        return dict(enumerate(self.values, start=self.address))
 
     def expected_response(self) -> WriteMultipleCoilsResponse:
-        return WriteMultipleCoilsResponse(self.starting_address, len(self.values))
+        return WriteMultipleCoilsResponse(self.address, len(self.values))
 
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) < 5:
-            raise IllegalFunctionException(cls.FUNCTION_CODE)
-        starting_address, quantity, byte_count = struct.unpack(">HHB", data[:5])
+            raise IllegalFunctionException(cls.FUNCTION_CODE, "Not at least 5 bytes")
+        address, quantity, byte_count = struct.unpack(">HHB", data[:5])
         if byte_count != (quantity + 7) // 8:
-            raise IllegalDataValueException(cls.FUNCTION_CODE, "Invalid byte count")
+            raise IllegalDataValueException(
+                cls.FUNCTION_CODE,
+                "Invalid byte count: byte_count != (quantity + 7) // 8",
+            )
         values = data[5:]
         if len(values) != byte_count:
-            raise IllegalDataValueException(cls.FUNCTION_CODE, "Invalid byte count")
+            raise IllegalDataValueException(
+                cls.FUNCTION_CODE,
+                "Invalid byte count: len(values) != byte_count",
+            )
         values = unpack_bits(values, quantity)
-        return cls(starting_address, values)
+        return cls(address, values)
 
-    def to_request_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         quantity = len(self.values)
         values = pack_bits(self.values)
         start = struct.pack(
             ">BHHB",
             self.FUNCTION_CODE,
-            self.starting_address,
+            self.address,
             quantity,
             len(values),
         )
@@ -426,61 +471,66 @@ class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
     FUNCTION_CODE = 16
     RESPONSE = WriteMultipleRegistersResponse
 
-    def __init__(self, starting_address: int, values: bytes) -> None:
+    def __init__(self, address: int, values: bytes) -> None:
         quantity = len(values) // 2
         if not (1 <= quantity <= 0x007B):
             raise IllegalFunctionException(
                 self.FUNCTION_CODE, "not (1 <= quantity <= 0x007B)"
             )
-        if not (0 <= starting_address <= 0xFFFF):
+        if not (0 <= address <= 0xFFFF):
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= starting_address <= 0xFFFF)"
+                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
-        if starting_address + quantity > 0xFFFF:
+        if address + quantity > 0xFFFF:
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "starting_address + quantity > 0xFFFF"
+                self.FUNCTION_CODE, "address + quantity > 0xFFFF"
             )
         if len(values) % 2 != 0:
             raise IllegalDataValueException(self.FUNCTION_CODE, "len(values) % 2 != 0")
 
-        self.starting_address = starting_address
+        self.address = address
         self.values = values
 
     def range(self) -> range:
-        return range(self.starting_address, self.starting_address + len(self.values) // 2)
+        return range(self.address, self.address + len(self.values) // 2)
 
     def to_dict(self) -> dict[int, int]:
         values = struct.unpack(">" + "H" * (len(self.values) // 2), self.values)
-        return dict(enumerate(values, start=self.starting_address))
+        return dict(enumerate(values, start=self.address))
 
     def expected_response(self) -> WriteMultipleRegistersResponse:
-        return WriteMultipleRegistersResponse(
-            self.starting_address, len(self.values) // 2
-        )
+        return WriteMultipleRegistersResponse(self.address, len(self.values) // 2)
 
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) < 5:
-            raise IllegalFunctionException(cls.FUNCTION_CODE)
-        starting_address, quantity, byte_count = struct.unpack(">HHB", data[:5])
+            raise IllegalFunctionException(cls.FUNCTION_CODE, "Not at least 5 bytes")
+        address, quantity, byte_count = struct.unpack(">HHB", data[:5])
         if byte_count != quantity * 2:
-            raise IllegalDataValueException(cls.FUNCTION_CODE, "Invalid byte count")
+            raise IllegalDataValueException(
+                cls.FUNCTION_CODE, "Invalid byte count: byte_count != quantity * 2"
+            )
         values = data[5:]
         if len(values) != byte_count:
-            raise IllegalDataValueException(cls.FUNCTION_CODE, "Invalid byte count")
-        return cls(starting_address, values)
+            raise IllegalDataValueException(
+                cls.FUNCTION_CODE, "Invalid byte count: len(values) != byte_count"
+            )
+        return cls(address, values)
 
-    def to_request_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         byte_count = len(self.values)
         quantity = byte_count // 2
         start = struct.pack(
             ">BHHB",
             self.FUNCTION_CODE,
-            self.starting_address,
+            self.address,
             quantity,
             byte_count,
         )
         return start + self.values
 
 
-FC_TO_CLS = {cls.FUNCTION_CODE: cls for cls in subclasses(ModbusRequest)}
+FC_TO_CLS = {
+    cls.FUNCTION_CODE: cls
+    for cls in subclasses(ModbusRequest, based_on="FUNCTION_CODE")
+}

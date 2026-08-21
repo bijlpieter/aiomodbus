@@ -4,18 +4,11 @@ from collections.abc import Iterable
 from typing import Literal
 
 
-def subclasses(cls):
+def subclasses(cls, based_on: Literal["FUNCTION_CODE", "EXCEPTION_CODE"]):
     for subclass in cls.__subclasses__():
-        if subclass.FUNCTION_CODE:
+        if getattr(subclass, based_on, None):
             yield subclass
-        yield from subclasses(subclass)
-
-
-def subclasses_exc(cls):
-    for subclass in cls.__subclasses__():
-        if subclass.EXCEPTION_CODE:
-            yield subclass
-        yield from subclasses(subclass)
+        yield from subclasses(subclass, based_on=based_on)
 
 
 def pack_bits(values: list[bool]) -> bytes:
@@ -71,7 +64,7 @@ class Decoder:
                     + self.data[ptr + 2 : ptr + 4]
                     + self.data[ptr : ptr + 2]
                 )
-            else:
+            elif size not in {1, 2}:
                 raise ValueError(f"Unsupported format character: {c}")
             ptr += size
 

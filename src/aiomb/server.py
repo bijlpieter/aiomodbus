@@ -75,7 +75,7 @@ class AIOModbusServer:
         response: ModbusResponse | ModbusException,
     ) -> None:
         async with asyncio.timeout(self.write_timeout):
-            pdu = response.to_response_bytes()
+            pdu = response.to_bytes()
             logger.debug(f"res-pdu: {pdu.hex()}, length: {len(pdu)}")
             mbap.length = len(pdu) + 1
             logger.debug(f"writing: {(mbap.to_bytes() + pdu).hex()}")

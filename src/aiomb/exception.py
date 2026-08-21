@@ -1,6 +1,13 @@
 import struct
 
-from aiomb.util import PrettyRepr, subclasses_exc
+from aiomb.util import PrettyRepr, subclasses
+
+
+class ServerResponseError(PrettyRepr, Exception):
+    """
+    Raised when the server responds with an invalid modbus response that cannot be
+    decoded according to the modbus specification.
+    """
 
 
 class ModbusException(PrettyRepr, Exception):
@@ -13,7 +20,7 @@ class ModbusException(PrettyRepr, Exception):
     def fc(self) -> int:
         return self.function_code & ~0x80
 
-    def to_response_bytes(self) -> bytes:
+    def to_bytes(self) -> bytes:
         return struct.pack(">BB", self.function_code, self.EXCEPTION_CODE)
 
     @staticmethod
@@ -60,4 +67,7 @@ class GatewayTargetDeviceFailedToRespondException(ModbusException):
     EXCEPTION_CODE = 11
 
 
-EC_TO_CLS = {cls.EXCEPTION_CODE: cls for cls in subclasses_exc(ModbusException)}
+EC_TO_CLS = {
+    cls.EXCEPTION_CODE: cls
+    for cls in subclasses(ModbusException, based_on="EXCEPTION_CODE")
+}

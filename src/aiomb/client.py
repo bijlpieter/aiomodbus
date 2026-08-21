@@ -1,8 +1,10 @@
 import asyncio
-from typing import Any, Literal
+from typing import Literal
 
 from aiomb.functions import (
     ModbusRequest,
+    ModbusResponse,
+    ReadBitsResponse,
     ReadCoils,
     ReadCoilsResponse,
     ReadDiscreteInputs,
@@ -46,10 +48,12 @@ class AIOModbusClient:
         self._connected = False
         self._lock = asyncio.Lock()
 
-    async def request(self, request: ModbusRequest, uid: int | None = None) -> Any:
+    async def request[R: ModbusResponse](
+        self, request: ModbusRequest[R], uid: int | None = None
+    ) -> R:
         uid = self.uid if uid is None else uid
         self.transaction_id = (self.transaction_id + 1) % 0x10000
-        data = request.to_request_bytes()
+        data = request.to_bytes()
         header = MBAPHeader(
             transaction_id=self.transaction_id,
             protocol_id=0,
@@ -77,13 +81,13 @@ class AIOModbusClient:
             out.wordorder = self.wordorder
         return out
 
-    async def read_request(
+    async def read_request[R: ReadBitsResponse | ReadRegistersResponse](
         self,
-        r: type[ReadRequest],
+        r: type[ReadRequest[R]],
         address: int,
         quantity: int = 1,
         uid: int | None = None,
-    ):
+    ) -> R:
         request = r(address, quantity)
         return await self.request(request, uid=uid)
 
@@ -190,7 +194,7 @@ class AIOModbusClient:
     async def recv_exactly(self, n: int) -> bytes:
         try:
             return await self.reader.readexactly(n)
-        except (asyncio.IncompleteReadError, ConnectionError):
+        except asyncio.IncompleteReadError, ConnectionError:
             await self.close()
             raise
 
