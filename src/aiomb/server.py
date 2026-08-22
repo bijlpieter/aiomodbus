@@ -15,25 +15,6 @@ from aiomb.mbap import MBAPHeader
 logger = logging.getLogger(__name__)
 
 
-class AIOModbusRequestParser:
-    def __init__(
-        self,
-        reader: asyncio.StreamReader,
-        peer: tuple[str, int],
-        read_timeout: float | None = 10.0,
-    ):
-        self.reader = reader
-        self.peer = peer
-        self.read_timeout = read_timeout
-
-    async def parse(self) -> bytes:
-        async with asyncio.timeout(self.read_timeout):
-            mbap_header = await self.reader.readexactly(MBAPHeader.MBAP_HEADER_SIZE)
-            mbap = MBAPHeader.from_bytes(mbap_header)
-            pdu = await self.reader.readexactly(mbap.length - 1)
-        return mbap_header + pdu
-
-
 class AIOModbusServer:
     def __init__(
         self,
@@ -53,7 +34,7 @@ class AIOModbusServer:
 
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         """Override this method with your connection logic."""
-        logger.info(f"Handling request: {request!r}")
+        logger.info(f"Handling request:   {request!r}")
         out = request.dummy_response()
         logger.info(f"Generated response: {out!r}")
         return out
@@ -74,14 +55,12 @@ class AIOModbusServer:
         mbap: MBAPHeader,
         response: ModbusResponse | ModbusException,
     ) -> None:
+        pdu = response.to_bytes()
+        mbap.length = len(pdu) + 1
+        writer.write(mbap.to_bytes() + pdu)
+
         async with asyncio.timeout(self.write_timeout):
-            pdu = response.to_bytes()
-            logger.debug(f"res-pdu: {pdu.hex()}, length: {len(pdu)}")
-            mbap.length = len(pdu) + 1
-            logger.debug(f"writing: {(mbap.to_bytes() + pdu).hex()}")
-            writer.write(mbap.to_bytes() + pdu)
             await writer.drain()
-            logger.debug("done writing")
 
     async def _handle_client(
         self,
@@ -137,20 +116,19 @@ class AIOModbusServer:
                 async with asyncio.timeout(self.total_timeout):
                     await self._handle_client(reader, writer)
         except TimeoutError:
-            logger.debug("Client timed out... stopping connection")
+            logger.info(f"Client [{peer}] timed out... stopping connection")
         except asyncio.IncompleteReadError:
-            logger.debug("Client went away")
+            logger.info(f"Client [{peer}] went away")
             return
         except ConnectionError as e:
-            logger.debug(f"Connection error while handling request: {e!r}")
+            logger.info(f"[{peer}] Connection error while handling request: {e!r}")
             return
         except Exception as e:
-            logger.debug(f"Error handling client {peer}: {e!r}")
+            logger.info(f"Error handling client [{peer}]: {e!r}")
         except asyncio.CancelledError:
             logger.info("Client handler was cancelled!")
             raise
         finally:
-            logger.debug(f"Client disconnected: {peer}")
             writer.close()
             with suppress(ConnectionError):
                 await writer.wait_closed()

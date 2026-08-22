@@ -1,4 +1,6 @@
 import asyncio
+import struct
+from collections.abc import Sequence
 from typing import Literal
 
 from aiomb.functions import (
@@ -25,6 +27,7 @@ from aiomb.functions import (
     WriteSingleRegisterResponse,
 )
 from aiomb.mbap import MBAPHeader
+from aiomb.util import swap_words
 
 
 class AIOModbusClient:
@@ -123,6 +126,14 @@ class AIOModbusClient:
         request = WriteSingleRegister(address, value)
         return await self.request(request, uid=uid)
 
+    async def write_single_int(
+        self, address: int, value: int, uid: int | None = None
+    ) -> WriteSingleRegisterResponse:
+        if not (-0x8000 <= value <= 0xFFFF):
+            raise ValueError("Value must be between -32768 and 65535")
+        register = struct.pack(f"{self.byteorder}H", value & 0xFFFF)
+        return await self.write_single_register(address, register, uid=uid)
+
     async def write_multiple_coils(
         self, address: int, values: list[bool], uid: int | None = None
     ) -> WriteMultipleCoilsResponse:
@@ -134,6 +145,71 @@ class AIOModbusClient:
     ) -> WriteMultipleRegistersResponse:
         request = WriteMultipleRegisters(address, values)
         return await self.request(request, uid=uid)
+
+    async def write_sequence[T](
+        self, address: int, dtype: str, data: T | Sequence[T], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        data = [data] if not isinstance(data, Sequence) else data
+        like = f"{self.byteorder}{len(data)}{dtype}"
+        values = struct.pack(like, *data)
+        values = values if self.wordorder == ">" else swap_words(values, like)
+        request = WriteMultipleRegisters(address, values)
+        return await self.request(request, uid=uid)
+
+    async def write_i8s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "b", data, uid=uid)
+
+    async def write_u8s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "B", data, uid=uid)
+
+    async def write_i16s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "h", data, uid=uid)
+
+    async def write_u16s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "H", data, uid=uid)
+
+    async def write_i32s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "i", data, uid=uid)
+
+    async def write_u32s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "I", data, uid=uid)
+
+    async def write_i64s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "q", data, uid=uid)
+
+    async def write_u64s(
+        self, address: int, data: int | Sequence[int], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "Q", data, uid=uid)
+
+    async def write_f32s(
+        self, address: int, data: float | Sequence[float], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "f", data, uid=uid)
+
+    async def write_f64s(
+        self, address: int, data: float | Sequence[float], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "d", data, uid=uid)
+
+    async def write_c64s(
+        self, address: int, data: complex | Sequence[complex], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self.write_sequence(address, "F", data, uid=uid)
 
     async def reconnect(self):
         await self.close()

@@ -32,6 +32,35 @@ def unpack_bits(data: bytes, quantity: int | None = None) -> list[bool]:
     return values
 
 
+def rle_decode(s: str) -> str:
+    return re.sub(r"(\d+)(\D)", lambda m: int(m.group(1)) * m.group(2), s)
+
+
+def swap_words(data: bytes, fmt: str) -> bytes:
+    if len(data) != struct.calcsize(fmt):
+        raise ValueError("Data length does not match format size")
+
+    swapped = bytearray(data)
+
+    ptr = 0
+    for c in rle_decode(fmt):
+        size = struct.calcsize(c)
+        if size == 4:
+            swapped[ptr : ptr + 4] = data[ptr + 2 : ptr + 4] + data[ptr : ptr + 2]
+        elif size == 8:
+            swapped[ptr : ptr + 8] = (
+                data[ptr + 6 : ptr + 8]
+                + data[ptr + 4 : ptr + 6]
+                + data[ptr + 2 : ptr + 4]
+                + data[ptr : ptr + 2]
+            )
+        elif size not in {1, 2}:
+            raise ValueError(f"Unsupported format character: {c}")
+        ptr += size
+
+    return bytes(swapped)
+
+
 class Decoder:
     def __init__(
         self,
@@ -43,39 +72,12 @@ class Decoder:
         self.byteorder = byteorder
         self.wordorder = wordorder
 
-    @staticmethod
-    def rle_decode(s: str) -> str:
-        return re.sub(r"(\d+)(\D)", lambda m: int(m.group(1)) * m.group(2), s)
-
-    def swap_words(self, fmt: str) -> bytes:
-        swapped = bytearray(self.data)
-
-        ptr = 0
-        for c in self.rle_decode(fmt):
-            size = struct.calcsize(c)
-            if size == 4:
-                swapped[ptr : ptr + 4] = (
-                    self.data[ptr + 2 : ptr + 4] + self.data[ptr : ptr + 2]
-                )
-            elif size == 8:
-                swapped[ptr : ptr + 8] = (
-                    self.data[ptr + 6 : ptr + 8]
-                    + self.data[ptr + 4 : ptr + 6]
-                    + self.data[ptr + 2 : ptr + 4]
-                    + self.data[ptr : ptr + 2]
-                )
-            elif size not in {1, 2}:
-                raise ValueError(f"Unsupported format character: {c}")
-            ptr += size
-
-        return bytes(swapped)
-
     def like(self, fmt: str) -> tuple:
-        data = self.data if self.wordorder == ">" else self.swap_words(fmt)
+        data = self.data if self.wordorder == ">" else swap_words(self.data, fmt)
         return struct.unpack(self.byteorder + fmt, data)
 
     def iter_like(self, fmt: str) -> Iterable[tuple]:
-        data = self.data if self.wordorder == ">" else self.swap_words(fmt)
+        data = self.data if self.wordorder == ">" else swap_words(self.data, fmt)
         return struct.iter_unpack(self.byteorder + fmt, data)
 
     def to_bytes(self) -> bytes:

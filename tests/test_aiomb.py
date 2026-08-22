@@ -44,8 +44,8 @@ from aiomb.functions import (
     unpack_bits,
 )
 from aiomb.mbap import MBAPHeader
-from aiomb.server import AIOModbusRequestParser, AIOModbusServer
-from aiomb.util import Decoder, PrettyRepr
+from aiomb.server import AIOModbusServer
+from aiomb.util import Decoder, PrettyRepr, rle_decode, swap_words
 
 
 class FakeReader:
@@ -141,8 +141,8 @@ def test_pack_and_unpack_bits_round_trip():
 
 def test_decoder_word_swap_numeric_and_string_conversions():
     decoder = Decoder(b"abcd")
-    assert decoder.rle_decode("2H4B") == "HHBBBB"
-    assert decoder.swap_words("I") == b"cdab"
+    assert rle_decode("2H4B") == "HHBBBB"
+    assert swap_words(decoder.data, "I") == b"cdab"
     assert decoder.to_bytes() == b"abcd"
     assert decoder.to_str() == "abcd"
     assert decoder.to_bits(8) == [
