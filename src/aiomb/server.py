@@ -9,7 +9,18 @@ from aiomb.exception import (
     ModbusException,
     ServerDeviceFailureException,
 )
-from aiomb.functions import ModbusRequest, ModbusResponse
+from aiomb.functions import (
+    ModbusRequest,
+    ModbusResponse,
+    ReadCoils,
+    ReadDiscreteInputs,
+    ReadHoldingRegisters,
+    ReadInputRegisters,
+    WriteMultipleCoils,
+    WriteMultipleRegisters,
+    WriteSingleCoil,
+    WriteSingleRegister,
+)
 from aiomb.mbap import MBAPHeader
 
 logger = logging.getLogger(__name__)
@@ -18,19 +29,24 @@ logger = logging.getLogger(__name__)
 class AIOModbusServer:
     def __init__(
         self,
+        host: str = "127.0.0.1",
+        port: int = 502,
         total_timeout: float = 20.0,
         read_timeout: float = 10.0,
         handle_timeout: float = 10.0,
         write_timeout: float = 10.0,
     ):
-        self._server: asyncio.AbstractServer | None = None
-        self._tasks: set[asyncio.Task] = set()
-        self._event: asyncio.Event = asyncio.Event()
-        self._is_serving: bool = False
+        self._host = host
+        self._port = port
+
         self.total_timeout = total_timeout
         self.read_timeout = read_timeout
         self.handle_timeout = handle_timeout
         self.write_timeout = write_timeout
+
+        self._server: asyncio.AbstractServer | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._is_serving: bool = False
 
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         """Override this method with your connection logic."""
@@ -144,22 +160,81 @@ class AIOModbusServer:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def serve(self, host: str = "127.0.0.1", port: int = 502):
-        self._server = await asyncio.start_server(self._on_connect, host, port)
+    async def serve(self):
+        if self._server is not None:
+            return
 
-        async with self._server:
-            self._is_serving = True
-            task = asyncio.create_task(self._server.serve_forever())
-            try:
-                await asyncio.Future()
-            except asyncio.CancelledError:
-                self._is_serving = False
-                logger.info("Cancelled!")
-                for handler in self._tasks:
-                    handler.cancel()
-                await asyncio.wait_for(asyncio.gather(*self._tasks), timeout=3)
-                task.cancel()
-                await task
-                raise
-            finally:
-                logger.info("Server stopped serving")
+        self._server = await asyncio.start_server(
+            self._on_connect, self._host, self._port
+        )
+
+        self._is_serving = True
+
+    async def close(self) -> None:
+        if self._server is None:
+            return
+
+        self._is_serving = False
+
+        for handler in self._tasks:
+            handler.cancel()
+        await asyncio.wait_for(
+            asyncio.gather(*self._tasks, return_exceptions=True), timeout=3
+        )
+
+        self._server.close()
+        await self._server.wait_closed()
+
+        self._server = None
+        logger.info("Server stopped serving")
+
+    async def __aenter__(self):
+        await self.serve()
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self.close()
+
+    async def serve_forever(self):
+        async with self:
+            await asyncio.Future()
+
+
+class AIOModbusDummy(AIOModbusServer):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.coils: dict[int, bool] = {}
+        self.registers: dict[int, int] = {}
+
+    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
+        match request:
+            case ReadCoils():
+                return request.make_response(
+                    values=[self.coils.get(addr, False) for addr in request.range()]
+                )
+            case ReadDiscreteInputs():
+                return request.make_response(
+                    values=[bool(addr & 1) for addr in request.range()]
+                )
+            case ReadHoldingRegisters():
+                out = [self.registers.get(addr, 0) for addr in request.range()]
+                return request.make_response(
+                    values=struct.pack(">" + "H" * len(out), *out)
+                )
+            case ReadInputRegisters():
+                out = list(request.range())
+                return request.make_response(
+                    values=struct.pack(">" + "H" * len(out), *out)
+                )
+            case WriteSingleCoil():
+                self.coils[request.address] = bool(request.value)
+                return request.expected_response()
+            case WriteSingleRegister():
+                self.registers[request.address] = request.to_int()
+                return request.expected_response()
+            case WriteMultipleCoils():
+                self.coils.update(request.to_dict())
+                return request.expected_response()
+            case WriteMultipleRegisters():
+                self.registers.update(request.to_dict())
+                return request.expected_response()
+        raise NotImplementedError(f"Unsupported request type: {type(request)}")

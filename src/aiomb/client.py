@@ -1,6 +1,7 @@
 import asyncio
 import struct
 from collections.abc import Sequence
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from aiomb.functions import (
@@ -30,7 +31,41 @@ from aiomb.mbap import MBAPHeader
 from aiomb.util import swap_words
 
 
+class Connection:
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        reader_task: asyncio.Task,
+        max_seq: int = 65535,
+        max_concurrent: int = 65535,
+    ):
+        self.reader = reader
+        self.writer = writer
+        self.reader_task = reader_task
+
+        self._queue: asyncio.Queue[int] = asyncio.Queue(maxsize=max_seq)
+        self._semaphore: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
+        for seq in range(1, max_seq + 1):
+            self._queue.put_nowait(seq)
+
+    @asynccontextmanager
+    async def get_transaction_id(self):
+        async with self._semaphore:
+            seq = await self._queue.get()
+            try:
+                yield seq
+            finally:
+                self._queue.put_nowait(seq)
+
+
 class AIOModbusClient:
+    _offsets: dict[str, tuple[int, int, int, int]] = {
+        "zero-based": (0, 0, 0, 0),
+        "one-based": (1, 1, 1, 1),
+        "prefix-convention": (1, 10001, 30001, 40001),
+    }
+
     def __init__(
         self,
         host: str,
@@ -38,44 +73,54 @@ class AIOModbusClient:
         uid: int = 1,
         byteorder: Literal["<", ">"] = ">",
         wordorder: Literal["<", ">"] = ">",
+        addressing: (
+            Literal["zero-based", "one-based", "prefix-convention"]
+            | tuple[int, int, int, int]
+        ) = "zero-based",
     ):
         self.host = host
         self.port = port
         self.uid = uid
         self.byteorder: Literal["<", ">"] = byteorder
         self.wordorder: Literal["<", ">"] = wordorder
-        self.transaction_id = 0
+        self.coil_offset, self.di_offset, self.holding_offset, self.input_offset = (
+            self._offsets[addressing] if isinstance(addressing, str) else addressing
+        )
 
-        self._reader = None
-        self._writer = None
-        self._connected = False
-        self._lock = asyncio.Lock()
+        self._connect_lock: asyncio.Lock = asyncio.Lock()
+        self._connection: Connection | None = None
+        self._pending: dict[int, asyncio.Future[tuple[MBAPHeader, bytes]]] = {}
+
+    async def _conn(self) -> Connection:
+        if self._connection is None:
+            async with self._connect_lock:
+                self._connection = await self._get_fresh_connection()
+        return self._connection
 
     async def request[R: ModbusResponse](
         self, request: ModbusRequest[R], uid: int | None = None
     ) -> R:
-        uid = self.uid if uid is None else uid
-        self.transaction_id = (self.transaction_id + 1) % 0x10000
-        data = request.to_bytes()
-        header = MBAPHeader(
-            transaction_id=self.transaction_id,
-            protocol_id=0,
-            length=1 + len(data),
-            unit_id=uid,
-        )
-
-        try:
-            async with self._lock:
-                await self.send(header.to_bytes() + data)
-                mbap, pdu = await self.recv_response()
-        except:
-            await self.close()
-            raise
-
-        if mbap.transaction_id != self.transaction_id:
-            raise ValueError(
-                f"Transaction ID mismatch: {mbap.transaction_id} != {self.transaction_id}"
+        conn = await self._conn()
+        async with conn.get_transaction_id() as transaction_id:
+            data = request.to_bytes()
+            uid = self.uid if uid is None else uid
+            header = MBAPHeader(
+                transaction_id=transaction_id,
+                protocol_id=0,
+                length=1 + len(data),
+                unit_id=uid,
             )
+
+            try:
+                future = asyncio.Future[tuple[MBAPHeader, bytes]]()
+                self._pending[transaction_id] = future
+                await self._send(header.to_bytes() + data)
+                mbap, pdu = await future
+            except:
+                self._pending.pop(transaction_id, None)
+                await self.close()
+                raise
+
         if mbap.unit_id != uid:
             raise ValueError(f"Unit ID mismatch: {mbap.unit_id} != {uid}")
         out = request.decode_response(pdu)
@@ -84,7 +129,7 @@ class AIOModbusClient:
             out.wordorder = self.wordorder
         return out
 
-    async def read_request[R: ReadBitsResponse | ReadRegistersResponse](
+    async def _read_request[R: ReadBitsResponse | ReadRegistersResponse](
         self,
         r: type[ReadRequest[R]],
         address: int,
@@ -97,33 +142,48 @@ class AIOModbusClient:
     async def read_coils(
         self, address: int, quantity: int = 1, uid: int | None = None
     ) -> ReadCoilsResponse:
-        return await self.read_request(ReadCoils, address, quantity, uid)
+        return await self._read_request(
+            ReadCoils, address - self.coil_offset, quantity, uid
+        )
 
     async def read_discrete_inputs(
         self, address: int, quantity: int = 1, uid: int | None = None
     ) -> ReadDiscreteInputsResponse:
-        return await self.read_request(ReadDiscreteInputs, address, quantity, uid)
+        return await self._read_request(
+            ReadDiscreteInputs, address - self.di_offset, quantity, uid
+        )
 
     async def read_holding_registers(
         self, address: int, quantity: int = 1, uid: int | None = None
     ) -> ReadHoldingRegistersResponse:
-        return await self.read_request(ReadHoldingRegisters, address, quantity, uid)
+        return await self._read_request(
+            ReadHoldingRegisters, address - self.holding_offset, quantity, uid
+        )
 
     async def read_input_registers(
         self, address: int, quantity: int = 1, uid: int | None = None
     ) -> ReadInputRegistersResponse:
-        return await self.read_request(ReadInputRegisters, address, quantity, uid)
+        return await self._read_request(
+            ReadInputRegisters, address - self.input_offset, quantity, uid
+        )
 
     async def write_single_coil(
         self, address: int, value: bool, uid: int | None = None
     ) -> WriteSingleCoilResponse:
-        request = WriteSingleCoil(address, value)
+        request = WriteSingleCoil(address - self.coil_offset, value)
         return await self.request(request, uid=uid)
 
     async def write_single_register(
-        self, address: int, value: bytes, uid: int | None = None
+        self, address: int, value: int | float | bytes, uid: int | None = None
     ) -> WriteSingleRegisterResponse:
-        request = WriteSingleRegister(address, value)
+        if isinstance(value, int):
+            if not (-0x8000 <= value <= 0xFFFF):
+                raise ValueError("Value must be between -32768 and 65535")
+            value = struct.pack(f"{self.byteorder}H", value & 0xFFFF)
+        elif isinstance(value, float):
+            value = struct.pack(f"{self.byteorder}e", value)
+
+        request = WriteSingleRegister(address - self.holding_offset, value)
         return await self.request(request, uid=uid)
 
     async def write_single_int(
@@ -137,99 +197,122 @@ class AIOModbusClient:
     async def write_multiple_coils(
         self, address: int, values: list[bool], uid: int | None = None
     ) -> WriteMultipleCoilsResponse:
-        request = WriteMultipleCoils(address, values)
+        request = WriteMultipleCoils(address - self.coil_offset, values)
         return await self.request(request, uid=uid)
 
     async def write_multiple_registers(
         self, address: int, values: bytes, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        request = WriteMultipleRegisters(address, values)
+        request = WriteMultipleRegisters(address - self.holding_offset, values)
         return await self.request(request, uid=uid)
 
-    async def write_sequence[T](
+    async def _write_sequence[T](
         self, address: int, dtype: str, data: T | Sequence[T], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         data = [data] if not isinstance(data, Sequence) else data
         like = f"{self.byteorder}{len(data)}{dtype}"
         values = struct.pack(like, *data)
         values = values if self.wordorder == ">" else swap_words(values, like)
-        request = WriteMultipleRegisters(address, values)
+        request = WriteMultipleRegisters(address - self.holding_offset, values)
         return await self.request(request, uid=uid)
 
     async def write_i8s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "b", data, uid=uid)
+        return await self._write_sequence(address, "b", data, uid=uid)
 
     async def write_u8s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "B", data, uid=uid)
+        return await self._write_sequence(address, "B", data, uid=uid)
 
     async def write_i16s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "h", data, uid=uid)
+        return await self._write_sequence(address, "h", data, uid=uid)
 
     async def write_u16s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "H", data, uid=uid)
+        return await self._write_sequence(address, "H", data, uid=uid)
 
     async def write_i32s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "i", data, uid=uid)
+        return await self._write_sequence(address, "i", data, uid=uid)
 
     async def write_u32s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "I", data, uid=uid)
+        return await self._write_sequence(address, "I", data, uid=uid)
 
     async def write_i64s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "q", data, uid=uid)
+        return await self._write_sequence(address, "q", data, uid=uid)
 
     async def write_u64s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "Q", data, uid=uid)
+        return await self._write_sequence(address, "Q", data, uid=uid)
+
+    async def write_f16s(
+        self, address: int, data: float | Sequence[float], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        return await self._write_sequence(address, "e", data, uid=uid)
 
     async def write_f32s(
         self, address: int, data: float | Sequence[float], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "f", data, uid=uid)
+        return await self._write_sequence(address, "f", data, uid=uid)
 
     async def write_f64s(
         self, address: int, data: float | Sequence[float], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "d", data, uid=uid)
+        return await self._write_sequence(address, "d", data, uid=uid)
 
     async def write_c64s(
         self, address: int, data: complex | Sequence[complex], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        return await self.write_sequence(address, "F", data, uid=uid)
+        return await self._write_sequence(address, "F", data, uid=uid)
 
     async def reconnect(self):
         await self.close()
         await self.connect()
 
-    async def connect(self):
-        if self._connected:
+    async def _read_loop(self):
+        try:
+            while True:
+                mbap, pdu = await self._recv_response()
+                fut = self._pending.pop(mbap.transaction_id, None)
+                if fut is not None and not fut.done():
+                    fut.set_result((mbap, pdu))
+        except Exception as exc:
+            self._fail_all(exc)
+
+    def _fail_all(self, exc: Exception) -> None:
+        for fut in self._pending.values():
+            if not fut.done():
+                fut.set_exception(exc)
+        self._pending.clear()
+
+    async def _get_fresh_connection(self) -> Connection:
+        async with self._connect_lock:
+            reader, writer = await asyncio.open_connection(self.host, self.port)
+            return Connection(reader, writer, asyncio.create_task(self._read_loop()))
+
+    async def connect(self) -> None:
+        async with self._connect_lock:
+            self._connection = await self._get_fresh_connection()
+
+    async def close(self) -> None:
+        if self._connection is None:
             return
 
-        self._reader, self._writer = await asyncio.open_connection(self.host, self.port)
-        self._connected = True
-
-    async def close(self):
-        if not self._connected:
-            return
-
-        writer = self._writer
-        self._reader = None
-        self._writer = None
-        self._connected = False
+        self._fail_all(ConnectionError("Connection is closing"))
+        writer = self._connection.writer
+        self._connection.reader_task.cancel()
+        self._connection = None
 
         if writer is not None:
             writer.close()
@@ -244,45 +327,24 @@ class AIOModbusClient:
     async def __aexit__(self, exc_type, exc, tb):
         await self.close()
 
-    @property
-    def reader(self) -> asyncio.StreamReader:
-        if not self._connected or not self._reader:
-            raise RuntimeError("Client not connected")
-        return self._reader
-
-    @property
-    def writer(self) -> asyncio.StreamWriter:
-        if not self._connected or not self._writer:
-            raise RuntimeError("Client not connected")
-        return self._writer
-
-    async def send(self, data: bytes):
+    async def _send(self, data: bytes):
         if not self.is_connected():
             await self.connect()
 
         try:
-            self.writer.write(data)
-            await self.writer.drain()
+            conn = await self._conn()
+            conn.writer.write(data)
+            await conn.writer.drain()
         except ConnectionError:
             await self.close()
             raise
 
-    async def recv_exactly(self, n: int) -> bytes:
-        try:
-            return await self.reader.readexactly(n)
-        except asyncio.IncompleteReadError, ConnectionError:
-            await self.close()
-            raise
-
-    async def recv_response(self) -> tuple[MBAPHeader, bytes]:
-        mbap_header = await self.reader.readexactly(MBAPHeader.MBAP_HEADER_SIZE)
+    async def _recv_response(self) -> tuple[MBAPHeader, bytes]:
+        conn = await self._conn()
+        mbap_header = await conn.reader.readexactly(MBAPHeader.MBAP_HEADER_SIZE)
         mbap = MBAPHeader.from_bytes(mbap_header)
-        pdu = await self.reader.readexactly(mbap.length - 1)
+        pdu = await conn.reader.readexactly(mbap.length - 1)
         return mbap, pdu
 
     def is_connected(self):
-        return (
-            self._connected
-            and self._writer is not None
-            and not self._writer.is_closing()
-        )
+        return self._connection is not None and not self._connection.writer.is_closing()

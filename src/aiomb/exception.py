@@ -3,14 +3,20 @@ import struct
 from aiomb.util import PrettyRepr, subclasses
 
 
-class ServerResponseError(PrettyRepr, Exception):
+class AIOMBResponseException(PrettyRepr, Exception):
+    """
+    Raised when the AIOMB client receives an invalid response from the server.
+    """
+
+
+class ServerResponseError(AIOMBResponseException):
     """
     Raised when the server responds with an invalid modbus response that cannot be
     decoded according to the modbus specification.
     """
 
 
-class ModbusException(PrettyRepr, Exception):
+class ModbusException(AIOMBResponseException):
     EXCEPTION_CODE = 0
 
     def __init__(self, function_code: int, message: str | None = None) -> None:
@@ -27,7 +33,9 @@ class ModbusException(PrettyRepr, Exception):
     def from_bytes(data: bytes) -> ModbusException:
         function_code, exception_code = struct.unpack(">BB", data)
         if not (function_code & 0x80):
-            raise ValueError("Not an exception response")
+            raise ServerResponseError(
+                f"Not an exception response (received fc = {function_code})"
+            )
         return EC_TO_CLS.get(exception_code, ModbusException)(function_code)
 
 

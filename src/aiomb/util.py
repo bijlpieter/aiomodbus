@@ -32,7 +32,7 @@ def unpack_bits(data: bytes, quantity: int | None = None) -> list[bool]:
     return values
 
 
-def rle_decode(s: str) -> str:
+def _rle_decode(s: str) -> str:
     return re.sub(r"(\d+)(\D)", lambda m: int(m.group(1)) * m.group(2), s)
 
 
@@ -43,13 +43,24 @@ def swap_words(data: bytes, fmt: str) -> bytes:
     swapped = bytearray(data)
 
     ptr = 0
-    for c in rle_decode(fmt):
+    for c in _rle_decode(fmt):
         size = struct.calcsize(c)
         if size == 4:
             swapped[ptr : ptr + 4] = data[ptr + 2 : ptr + 4] + data[ptr : ptr + 2]
         elif size == 8:
             swapped[ptr : ptr + 8] = (
                 data[ptr + 6 : ptr + 8]
+                + data[ptr + 4 : ptr + 6]
+                + data[ptr + 2 : ptr + 4]
+                + data[ptr : ptr + 2]
+            )
+        elif size == 16:
+            swapped[ptr : ptr + 16] = (
+                data[ptr + 14 : ptr + 16]
+                + data[ptr + 12 : ptr + 14]
+                + data[ptr + 10 : ptr + 12]
+                + data[ptr + 8 : ptr + 10]
+                + data[ptr + 6 : ptr + 8]
                 + data[ptr + 4 : ptr + 6]
                 + data[ptr + 2 : ptr + 4]
                 + data[ptr : ptr + 2]
@@ -113,6 +124,9 @@ class Decoder:
     def to_u64(self) -> int:
         return self.like("Q")[0]
 
+    def to_f16(self) -> int:
+        return self.like("e")[0]
+
     def to_f32(self) -> float:
         return self.like("f")[0]
 
@@ -121,6 +135,9 @@ class Decoder:
 
     def to_c64(self) -> complex:
         return self.like("F")[0]
+
+    def to_c128(self) -> complex:
+        return self.like("D")[0]
 
     def to_i8s(self) -> tuple[int, ...]:
         return self.like(f"{len(self.data)}b")
@@ -146,6 +163,9 @@ class Decoder:
     def to_u64s(self) -> tuple[int, ...]:
         return self.like(f"{len(self.data) // 8}Q")
 
+    def to_f16s(self) -> tuple[float, ...]:
+        return self.like(f"{len(self.data) // 2}e")
+
     def to_f32s(self) -> tuple[float, ...]:
         return self.like(f"{len(self.data) // 4}f")
 
@@ -154,6 +174,9 @@ class Decoder:
 
     def to_c64s(self) -> tuple[complex, ...]:
         return self.like(f"{len(self.data) // 8}F")
+
+    def to_c128s(self) -> tuple[complex, ...]:
+        return self.like(f"{len(self.data) // 16}D")
 
 
 class PrettyRepr:

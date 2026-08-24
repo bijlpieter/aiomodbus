@@ -1,6 +1,8 @@
 import struct
 from typing import Literal, Self
 
+from aiomb.exception import ServerResponseError
+
 
 class MBAPHeader:
     MBAP = ">HHHB"
@@ -22,7 +24,9 @@ class MBAPHeader:
     def from_bytes(cls, header: bytes) -> Self:
         transaction_id, protocol_id, length, unit_id = struct.unpack(cls.MBAP, header)
         if protocol_id != 0:
-            raise ValueError(f"Invalid protocol ID: {protocol_id}")
+            raise ServerResponseError(
+                f"Received invalid protocol ID: {protocol_id} (should be 0)"
+            )
         return cls(
             transaction_id=transaction_id,
             protocol_id=protocol_id,
