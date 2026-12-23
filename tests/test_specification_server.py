@@ -65,9 +65,7 @@ async def server():
 
 
 def connect(server: AIOModbusSpecificationServer, **kwargs) -> AIOModbusClient:
-    assert server._server is not None
-    port = server._server.sockets[0].getsockname()[1]
-    return AIOModbusClient("127.0.0.1", port, **kwargs)
+    return AIOModbusClient("127.0.0.1", server.port, **kwargs)
 
 
 @pytest.mark.parametrize("byteorder", ["<", ">"])

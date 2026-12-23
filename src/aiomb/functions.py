@@ -208,6 +208,12 @@ class ModbusRequest[R: ModbusResponse](PrettyRepr):
     FUNCTION_CODE: int = 0
     RESPONSE: type[R]
 
+    address: int
+
+    def range(self) -> range:
+        """The addresses to read or write, a single one unless overridden."""
+        return range(self.address, self.address + 1)
+
     def decode_response(self, data: bytes) -> R:
         """
         Decode the response PDU to this request, and check that it matches.

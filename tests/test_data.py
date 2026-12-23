@@ -23,9 +23,7 @@ NAME = String(address=0, quantity=4)
 
 
 def connect(server: AIOModbusServer, **kwargs: Any) -> AIOModbusClient:
-    assert server._server is not None
-    port = server._server.sockets[0].getsockname()[1]
-    return AIOModbusClient(HOST, port, **kwargs)
+    return AIOModbusClient(HOST, server.port, **kwargs)
 
 
 @pytest.fixture
@@ -43,17 +41,24 @@ class Identity(Specification):
 
 
 def make_identity(**changes: Any) -> Identity:
-    values = dict(status=1, model="AB-1", serial="é2", mac=b"\0\x01\x02\x03\x04\0")
-    return Identity(**(values | {"energy": 1.5} | changes))
+    values: dict[str, Any] = {
+        "status": 1,
+        "model": "AB-1",
+        "serial": "é2",
+        "mac": b"\0\x01\x02\x03\x04\0",
+        "energy": 1.5,
+    }
+    return Identity(**(values | changes))
 
 
 def test_invalid_definitions():
-    for kwargs in (
+    invalid: list[dict[str, Any]] = [
         {"quantity": 0},
         {"quantity": 124},
         {"quantity": 1, "table": "coil"},
         {"quantity": 1, "encoding": "nope"},
-    ):
+    ]
+    for kwargs in invalid:
         with pytest.raises(ValueError):
             String(address=0, **kwargs)
     with pytest.raises(ValueError):

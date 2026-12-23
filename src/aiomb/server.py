@@ -44,7 +44,7 @@ class AIOModbusServer:
 
     Args:
         host: Interface to listen on, use "0.0.0.0" for all IPv4 interfaces.
-        port: TCP port to listen on.
+        port: TCP port to listen on, use 0 to pick a free one (see the `port` property).
         total_timeout: Seconds for a whole request, including waiting for it.
         read_timeout: Seconds to wait for a request, so idle clients are disconnected
             after this.
@@ -69,9 +69,25 @@ class AIOModbusServer:
         self.handle_timeout = handle_timeout
         self.write_timeout = write_timeout
 
-        self._server: asyncio.AbstractServer | None = None
-        self._tasks: set[asyncio.Task] = set()
+        self._server: asyncio.Server | None = None
+        # The handler of each client, with the address of the client
+        self._tasks: dict[asyncio.Task[None], tuple[str, int]] = {}
         self._is_serving: bool = False
+
+    @property
+    def port(self) -> int:
+        """
+        The TCP port. While the server is listening this is the actual one, also if it
+        was created with port 0.
+        """
+        if self._server is not None and self._server.sockets:
+            return self._server.sockets[0].getsockname()[1]
+        return self._port
+
+    @property
+    def clients(self) -> list[tuple[str, int]]:
+        """The IP address and port of each connected client."""
+        return list(self._tasks.values())
 
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         """Override this method with your connection logic."""
@@ -192,8 +208,9 @@ class AIOModbusServer:
         peer = writer.get_extra_info("peername")
         logger.info(f"Client connected: {peer}")
         task = asyncio.create_task(self._handle_client_wrapper(reader, writer))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        # Unknown if the client is already gone, and IPv6 addresses have more items
+        self._tasks[task] = peer[:2] if peer else ("", 0)
+        task.add_done_callback(lambda task: self._tasks.pop(task, None))
 
     async def serve(self):
         """Start listening for clients, does not wait until the server stops."""
@@ -442,9 +459,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         uid: int,
     ) -> None:
         fc = request.FUNCTION_CODE
-        addresses = self._get_addresses(
-            "coil", range(request.address, request.address + len(bits))
-        )
+        addresses = self._get_addresses("coil", request.range())
         items = self._find("coil", addresses, fc, allow_gaps=False)
         changes = {item.name: bits[item.start - addresses.start] for item in items}
         await self._store(changes, uid, fc)
@@ -456,9 +471,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         uid: int,
     ) -> None:
         fc = request.FUNCTION_CODE
-        addresses = self._get_addresses(
-            "holding", range(request.address, request.address + len(data) // 2)
-        )
+        addresses = self._get_addresses("holding", request.range())
         start = addresses.start * 2
         changes: dict[str, Any] = {}
         for item in self._find("holding", addresses, fc, allow_gaps=False):

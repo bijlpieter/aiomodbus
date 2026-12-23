@@ -6,14 +6,13 @@ that is in both the client and the server of this library would go unnoticed.
 import asyncio
 import random
 import struct
-from typing import Annotated
+from typing import Annotated, Any
 
 import pytest
 
 from aiomb import (
     AIOModbusClient,
     AIOModbusDummy,
-    AIOModbusServer,
     AIOModbusSpecificationServer,
     Base,
     Coil,
@@ -54,15 +53,11 @@ class PymodbusServer:
 
     async def __aenter__(self) -> int:
         await self.server.serve_forever(background=True)
-        return self.server.transport.sockets[0].getsockname()[1]
+        transport: Any = self.server.transport  # Typed as if it has no sockets
+        return transport.sockets[0].getsockname()[1]
 
     async def __aexit__(self, *args) -> None:
         await self.server.shutdown()
-
-
-def port_of(server: AIOModbusServer) -> int:
-    assert server._server is not None
-    return server._server.sockets[0].getsockname()[1]
 
 
 # ------------------------------------------------- Our client, server of pymodbus
@@ -134,7 +129,7 @@ VALUES = [
 async def test_types_and_word_order(wordorder, word_order, dtype, datatype, value):
     server = AIOModbusDummy(port=0)
     async with asyncio.timeout(10), server:
-        port = port_of(server)
+        port = server.port
         async with AIOModbusClient(HOST, port, wordorder=wordorder) as client:
             await getattr(client, f"write_{dtype}s")(0, value)
             read = await getattr(client, f"read_{dtype}")(0)
@@ -186,7 +181,7 @@ async def test_client_specification():
 async def test_server_all_functions():
     server = AIOModbusDummy(port=0)
     async with asyncio.timeout(10), server:
-        client = AsyncModbusTcpClient(HOST, port=port_of(server))
+        client = AsyncModbusTcpClient(HOST, port=server.port)
         assert await client.connect()
         try:
             coils = [i % 3 == 0 for i in range(1968)]
@@ -212,7 +207,7 @@ async def test_server_all_functions():
 async def test_server_specification():
     server = AIOModbusSpecificationServer(make_values(), port=0)
     async with asyncio.timeout(10), server:
-        client = AsyncModbusTcpClient(HOST, port=port_of(server))
+        client = AsyncModbusTcpClient(HOST, port=server.port)
         assert await client.connect()
         try:
             response = await client.read_holding_registers(10, count=6)
@@ -300,7 +295,7 @@ async def test_servers_respond_identically():
 
     server = AIOModbusDummy(port=0)
     async with asyncio.timeout(30), server, PymodbusServer() as port:
-        ours = await exchange(port_of(server), pdus)
+        ours = await exchange(server.port, pdus)
         theirs = await exchange(port, pdus)
     for pdu, response, expected in zip(pdus, ours, theirs, strict=True):
         assert response.hex() == expected.hex(), f"Response to {pdu.hex()}"

@@ -2,7 +2,6 @@ import asyncio
 
 import pytest
 
-from aiomb.client import AIOModbusClient
 from aiomb.exception import (
     EC_TO_CLS,
     AcknowledgeException,
@@ -21,7 +20,6 @@ from aiomb.functions import (
     FC_TO_CLS,
     ModbusRequest,
     ModbusResponse,
-    ReadBitsResponse,
     ReadCoils,
     ReadCoilsResponse,
     ReadDiscreteInputs,
@@ -30,15 +28,12 @@ from aiomb.functions import (
     ReadHoldingRegistersResponse,
     ReadInputRegisters,
     ReadInputRegistersResponse,
-    ReadRegistersResponse,
     WriteMultipleCoils,
-    WriteMultipleCoilsResponse,
     WriteMultipleRegisters,
     WriteMultipleRegistersResponse,
     WriteSingleCoil,
     WriteSingleCoilResponse,
     WriteSingleRegister,
-    WriteSingleRegisterResponse,
     pack_bits,
     subclasses,
     unpack_bits,

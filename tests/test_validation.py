@@ -48,9 +48,7 @@ def make_climate(**changes: Any) -> Climate:
 
 
 def connect(server: AIOModbusServer) -> AIOModbusClient:
-    assert server._server is not None
-    port = server._server.sockets[0].getsockname()[1]
-    return AIOModbusClient("127.0.0.1", port)
+    return AIOModbusClient("127.0.0.1", server.port)
 
 
 @pytest.fixture
@@ -143,7 +141,9 @@ def test_allowed():
     ],
 )
 def test_nan(dtype, nan, raw):
-    register = Register(address=0, dtype=dtype, gain=10, nan=nan, min=-5, max=50)
+    register: Register[Any] = Register(
+        address=0, dtype=dtype, gain=10, nan=nan, min=-5, max=50
+    )
     assert register.nan == raw
     assert register.to_raw(None) == raw
     assert register.from_raw(raw) is None
@@ -315,7 +315,7 @@ def test_optional_types():
     class Other(Specification):
         a: Annotated[int, Register(address=0, nan=1)] | None
 
-    assert Other.registers()["a"].nan == 1
+    assert Other.registers()["a"] == Register(address=0, nan=1)
 
     with pytest.raises(TypeError, match=r"b: type should be float \| None"):
 

@@ -65,9 +65,7 @@ def make_unit(**changes: Any) -> Unit:
 
 
 def connect(server: AIOModbusServer) -> AIOModbusClient:
-    assert server._server is not None
-    port = server._server.sockets[0].getsockname()[1]
-    return AIOModbusClient("127.0.0.1", port)
+    return AIOModbusClient("127.0.0.1", server.port)
 
 
 @pytest.fixture

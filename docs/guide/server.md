@@ -52,10 +52,23 @@ if __name__ == "__main__":
 Use `serve_forever()` to run until cancelled, `async with server:` to run it alongside other
 code, or `serve()` and `close()` for manual control.
 
+While it runs, `server.clients` lists the IP address and port of each connected client, and
+`server.port` is the port that it listens on. The latter is useful in tests: with `port=0`, the system picks
+a free port.
+
+```py
+from aiomb import AIOModbusClient, AIOModbusDummy
+
+async with AIOModbusDummy(port=0) as server:
+    async with AIOModbusClient(host="127.0.0.1", port=server.port) as client:
+        await client.read_coils(address=0)
+        print(len(server.clients))  #> 1
+```
+
 | Argument         | Default       | Description                                            |
 | ---------------- | ------------- | ------------------------------------------------------ |
 | `host`           | `"127.0.0.1"` | Interface to listen on; `"0.0.0.0"` for all IPv4 interfaces |
-| `port`           | `502`         | TCP port; ports below 1024 may need elevated privileges |
+| `port`           | `502`         | TCP port, or `0` for a free one; ports below 1024 may need elevated privileges |
 | `read_timeout`   | `10.0`        | Seconds to wait for a request; also disconnects idle clients |
 | `handle_timeout` | `10.0`        | Seconds `handle` may take                              |
 | `write_timeout`  | `10.0`        | Seconds sending the response may take                  |

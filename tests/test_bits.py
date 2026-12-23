@@ -66,9 +66,7 @@ async def dummy():
 
 
 def connect(server: AIOModbusServer, **kwargs) -> AIOModbusClient:
-    assert server._server is not None
-    port = server._server.sockets[0].getsockname()[1]
-    return AIOModbusClient("127.0.0.1", port, **kwargs)
+    return AIOModbusClient("127.0.0.1", server.port, **kwargs)
 
 
 async def test_single_definitions(dummy):

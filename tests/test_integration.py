@@ -14,16 +14,19 @@ from aiomb.exception import (
     ModbusException,
     ServerResponseError,
 )
-from aiomb.functions import ModbusRequest, ModbusResponse
+from aiomb.functions import (
+    ModbusRequest,
+    ModbusResponse,
+    ReadCoils,
+    WriteMultipleCoils,
+    WriteMultipleRegisters,
+    WriteSingleCoil,
+    WriteSingleRegister,
+)
 from aiomb.server import AIOModbusDummy, AIOModbusServer
 from aiomb.util import decode
 
 HOST = "127.0.0.1"
-
-
-def port_of(server: AIOModbusServer) -> int:
-    assert server._server is not None
-    return server._server.sockets[0].getsockname()[1]
 
 
 @pytest.fixture
@@ -53,11 +56,53 @@ async def test_server_context_manager_returns_server():
         assert entered is server
 
 
+async def test_port():
+    server = AIOModbusDummy(port=0)
+    assert server.port == 0
+    async with server:
+        port = server.port
+        assert port != 0
+        async with AIOModbusClient(HOST, port) as client:
+            assert await client.read_u16(0) == 0
+    assert server.port == 0
+
+
+async def test_clients(server):
+    async def wait_for(count: int) -> None:
+        while len(server.clients) != count:
+            await asyncio.sleep(0.01)
+
+    assert server.clients == []
+    async with AIOModbusClient(HOST, server.port) as client:
+        await client.read_coils(0)
+        assert client._connection is not None
+        address = client._connection._writer.get_extra_info("sockname")
+        assert server.clients == [address]
+        async with AIOModbusClient(HOST, server.port):
+            await wait_for(2)
+        await wait_for(1)
+        assert server.clients == [address]
+    await wait_for(0)
+
+    async with AIOModbusClient(HOST, server.port) as client:
+        await client.read_coils(0)
+        await server.close()
+        assert server.clients == []
+
+
+def test_request_range():
+    assert WriteSingleCoil(5, True).range() == range(5, 6)
+    assert WriteSingleRegister(5, b"ab").range() == range(5, 6)
+    assert WriteMultipleRegisters(5, b"abcd").range() == range(5, 7)
+    assert WriteMultipleCoils(5, [True] * 3).range() == range(5, 8)
+    assert ReadCoils(5, 4).range() == range(5, 9)
+
+
 async def test_prefix_convention_maps_to_the_right_registers(server):
     server.registers[0] = 42
     server.coils[0] = True
     async with AIOModbusClient(
-        HOST, port_of(server), addressing="prefix-convention"
+        HOST, server.port, addressing="prefix-convention"
     ) as client:
         assert (await client.read_coils(1)).values == [True]
         assert (await client.read_discrete_inputs(10002)).values == [True]
@@ -87,7 +132,7 @@ async def test_prefix_convention_maps_to_the_right_registers(server):
 )
 async def test_typed_round_trip(server, byteorder, wordorder, dtype, value, quantity):
     async with AIOModbusClient(
-        HOST, port_of(server), byteorder=byteorder, wordorder=wordorder
+        HOST, server.port, byteorder=byteorder, wordorder=wordorder
     ) as client:
         await getattr(client, f"write_{dtype}s")(10, value)
         read = getattr(client, f"read_{dtype}s")
@@ -108,7 +153,7 @@ async def test_typed_round_trip(server, byteorder, wordorder, dtype, value, quan
 )
 async def test_order_on_the_wire(server, byteorder, wordorder, expected):
     async with AIOModbusClient(
-        HOST, port_of(server), byteorder=byteorder, wordorder=wordorder
+        HOST, server.port, byteorder=byteorder, wordorder=wordorder
     ) as client:
         await client.write_u32s(0, 0xAABBCCDD)
         assert (await client.read_holding_registers(0, 2)).values.hex() == expected
@@ -124,7 +169,7 @@ def test_word_swapped_mixed_formats():
 
 async def test_read_input_table(server):
     async with AIOModbusClient(
-        HOST, port_of(server), addressing="prefix-convention"
+        HOST, server.port, addressing="prefix-convention"
     ) as client:
         # Input registers return their own address
         assert await client.read_u16s(30006, 2, table="input") == (5, 6)
@@ -136,14 +181,14 @@ async def test_read_input_table(server):
 
 async def test_read_uid_is_keyword_only(server):
     # Otherwise, a quantity would be mistaken for a unit ID
-    async with AIOModbusClient(HOST, port_of(server)) as client:
+    async with AIOModbusClient(HOST, server.port) as client:
         assert await client.read_u16(0, uid=2) == 0
         with pytest.raises(TypeError):
             await client.read_u32(0, 2)  # type: ignore
 
 
 async def test_read_count_limits(server):
-    async with AIOModbusClient(HOST, port_of(server)) as client:
+    async with AIOModbusClient(HOST, server.port) as client:
         assert len(await client.read_f32s(0, 62)) == 62
         with pytest.raises(IllegalDataValueException):
             await client.read_f32s(0, 63)
@@ -157,7 +202,7 @@ async def test_read_count_limits(server):
 @pytest.mark.parametrize("wordorder", ["<", ">"])
 async def test_read_str_and_bytes(server, wordorder):
     async with AIOModbusClient(
-        HOST, port_of(server), byteorder="<", wordorder=wordorder
+        HOST, server.port, byteorder="<", wordorder=wordorder
     ) as client:
         await client.write_multiple_registers(0, b"AB C1 \0\0\0\0")
         assert await client.read_str(0, 5) == "AB C1 "
@@ -175,7 +220,7 @@ async def test_read_str_and_bytes(server, wordorder):
 
 @pytest.mark.parametrize("byteorder", ["<", ">"])
 async def test_read_bits(server, byteorder):
-    async with AIOModbusClient(HOST, port_of(server), byteorder=byteorder) as client:
+    async with AIOModbusClient(HOST, server.port, byteorder=byteorder) as client:
         await client.write_u16s(0, [0b1001, 0x8000])
         bits = await client.read_bits(0, 2)
         assert len(bits) == 32
@@ -184,7 +229,7 @@ async def test_read_bits(server, byteorder):
 
 
 async def test_last_address_is_usable(server):
-    async with AIOModbusClient(HOST, port_of(server)) as client:
+    async with AIOModbusClient(HOST, server.port) as client:
         await client.write_multiple_coils(0xFFFF, [True])
         await client.write_u16s(0xFFFF, 9)
         assert (await client.read_coils(0xFFFF)).values == [True]
@@ -196,7 +241,7 @@ async def test_last_address_is_usable(server):
 async def test_reconnects_after_server_drops_idle_client():
     server = AIOModbusDummy(port=0, read_timeout=0.1)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, port_of(server)) as client:
+        async with AIOModbusClient(HOST, server.port) as client:
             await client.read_coils(0)
             await asyncio.sleep(0.4)
             assert not client.is_connected()
@@ -205,13 +250,13 @@ async def test_reconnects_after_server_drops_idle_client():
 
 
 async def test_concurrent_requests_share_one_lazy_connection(server):
-    client = AIOModbusClient(HOST, port_of(server))
+    client = AIOModbusClient(HOST, server.port)
     try:
         values = await asyncio.gather(
             *(client.read_u16(i, table="input") for i in range(20))
         )
         assert values == list(range(20))
-        assert len(server._tasks) == 1
+        assert len(server.clients) == 1
     finally:
         await client.close()
 
@@ -219,7 +264,7 @@ async def test_concurrent_requests_share_one_lazy_connection(server):
 async def test_timeout_only_affects_its_own_request():
     server = SlowServer(port=0)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, port_of(server)) as client:
+        async with AIOModbusClient(HOST, server.port) as client:
             await client.read_coils(0)
             connection = client._connection
             slow = asyncio.create_task(client.read_u16(1, table="input"))
@@ -236,7 +281,7 @@ async def test_timeout_only_affects_its_own_request():
 async def test_client_timeout_option():
     server = SlowServer(port=0)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, port_of(server), timeout=0.05) as client:
+        async with AIOModbusClient(HOST, server.port, timeout=0.05) as client:
             with pytest.raises(TimeoutError):
                 await client.read_coils(1)
 
@@ -244,7 +289,7 @@ async def test_client_timeout_option():
 async def test_close_fails_requests_in_progress():
     server = SlowServer(port=0)
     async with asyncio.timeout(5), server:
-        client = AIOModbusClient(HOST, port_of(server))
+        client = AIOModbusClient(HOST, server.port)
         await client.connect()
         task = asyncio.create_task(client.read_coils(1))
         await asyncio.sleep(0.05)
@@ -266,7 +311,7 @@ async def test_close_fails_requests_in_progress():
     ],
 )
 async def test_server_answers_invalid_requests(server, pdu, expected):
-    reader, writer = await asyncio.open_connection(HOST, port_of(server))
+    reader, writer = await asyncio.open_connection(HOST, server.port)
     try:
         data = bytes.fromhex(pdu)
         # Twice, as the connection should remain usable
