@@ -43,7 +43,7 @@ async def main():
         AIOModbusClient(host="127.0.0.1", port=5020) as client,
     ):
         # Simple data types
-        await client.write_f32s(address=1, data=1234.5)
+        await client.write_f32(address=1, value=1234.5)
         print(await client.read_f32(address=1))  # 1234.5
 
         # A whole device, 21.5 is stored as 215

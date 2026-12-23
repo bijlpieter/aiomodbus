@@ -1,12 +1,21 @@
-"""How connections are numbered, checked and closed."""
+"""How clients and servers are called, connect and close."""
 
 import asyncio
+import inspect
 from typing import Any
 
 import pytest
 
-from aiomb import AIOModbusClient, AIOModbusDummy, AIOModbusServer
+from aiomb import (
+    AIOModbusClient,
+    AIOModbusDummy,
+    AIOModbusMemoryServer,
+    AIOModbusProxy,
+    AIOModbusServer,
+    AIOModbusSpecificationServer,
+)
 from aiomb.exception import IllegalDataAddressException, IllegalDataValueException
+from aiomb.memory import RegisterMemory
 
 HOST = "127.0.0.1"
 
@@ -71,7 +80,7 @@ async def test_the_same_error_can_be_raised_for_all_requests():
         Refuse(port=0) as server,
         AIOModbusClient(HOST, server.port) as client,
     ):
-        for request in (client.read_coils(0), client.write_u16s(0, 1)):
+        for request in (client.read_coils(0), client.write_u16(0, 1)):
             with pytest.raises(IllegalDataAddressException):
                 await request
     assert error.fc() == 3
@@ -140,3 +149,46 @@ async def test_write_single_register(byteorder):
             with pytest.raises(ValueError, match="between -32768 and 65535"):
                 await client.write_single_register(0, value)
         assert server.holding.read_bytes(0) == b"ab"
+
+
+def get_positional(function: Any) -> list[str]:
+    parameters = inspect.signature(function).parameters.values()
+    return [p.name for p in parameters if p.kind is p.POSITIONAL_OR_KEYWORD]
+
+
+def test_options_are_keyword_only():
+    assert get_positional(AIOModbusClient) == ["host", "port"]
+    assert get_positional(AIOModbusServer) == ["host", "port"]
+    assert get_positional(AIOModbusMemoryServer) == ["host", "port"]
+    assert get_positional(AIOModbusDummy) == ["host", "port"]
+    assert get_positional(AIOModbusProxy) == ["target", "host", "port"]
+    assert get_positional(AIOModbusSpecificationServer) == ["values", "host", "port"]
+    checked = 0
+    for name, method in inspect.getmembers(AIOModbusClient, inspect.isfunction):
+        if not name.startswith("_") and "uid" in inspect.signature(method).parameters:
+            assert "uid" not in get_positional(method), name
+            checked += 1
+    assert checked > 40
+
+
+def test_client_and_memory_have_the_same_methods():
+    def get_methods(cls: type) -> dict[str, list[str]]:
+        return {
+            name: get_positional(method)
+            for name, method in inspect.getmembers(cls, inspect.isfunction)
+            if name.startswith(("read_", "write_")) and name[-1] != "_"
+        }
+
+    client, memory = get_methods(AIOModbusClient), get_methods(RegisterMemory)
+    # The memory can also write bytes, and has no methods of its own for the others
+    assert memory.keys() - client.keys() == {"write_bytes"}
+    for name in memory.keys() & client.keys():
+        assert memory[name] == client[name], name
+
+
+async def test_methods_for_several_values_need_a_sequence():
+    client = AIOModbusClient(HOST, 1)
+    with pytest.raises(TypeError, match="Should be a sequence of values, not 5"):
+        await client.write_u16s(0, 5)  # type: ignore
+    with pytest.raises(TypeError, match="Should be a sequence of values, not 1.5"):
+        RegisterMemory().write_f32s(0, 1.5)  # type: ignore

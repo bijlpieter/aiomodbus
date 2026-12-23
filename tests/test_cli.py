@@ -242,7 +242,7 @@ async def test_serve_command(caplog, capsys):
             port = int(line.split(":")[-1].split(",")[0])
             async with AIOModbusClient("127.0.0.1", port) as client:
                 assert await client.read_u16(7, table="input") == 7
-                await client.write_u16s(3, 8)
+                await client.write_u16(3, 8)
                 assert await client.read_u16(3) == 8
         assert "read input (4)      7            7" in caplog.text
         assert "write holding (16)  3            8" in caplog.text

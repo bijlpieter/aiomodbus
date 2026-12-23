@@ -55,6 +55,8 @@ async def test_same_types_as_the_client(byteorder, wordorder):
             # And the other way around
             await getattr(client, f"write_{dtype}s")(50, [value, value])
             assert getattr(server.holding, f"read_{dtype}s")(50, 2) == (value, value)
+            await getattr(client, f"write_{dtype}")(90, value)
+            assert getattr(server.holding, f"read_{dtype}")(90) == value
         for dtype, values in {"i8": (-1, 2), "u8": (1, 255)}.items():
             getattr(server.holding, f"write_{dtype}s")(0, values)
             assert await getattr(client, f"read_{dtype}s")(0, 2) == values
@@ -108,7 +110,7 @@ async def test_only_given_ranges_are_available():
     async with server, connect(server) as client:
         assert server.holding.ranges == (range(0, 10), range(10, 12), range(20, 30))
         await client.read_u16s(0, 12)  # Spans two ranges
-        await client.write_u16s(29, 1)
+        await client.write_u16(29, 1)
         await client.write_multiple_coils(0, [True] * 5)
         for request in (
             client.read_u16s(11, 2),
@@ -161,9 +163,9 @@ class Thermostat(AIOModbusMemoryServer):
 
 async def test_on_write():
     async with Thermostat() as server, connect(server) as client:
-        await client.write_f32s(10, 21.5)
+        await client.write_f32(10, 21.5)
         with pytest.raises(IllegalDataValueException, match="function code 16"):
-            await client.write_f32s(10, 90.0, uid=2)
+            await client.write_f32(10, 90.0, uid=2)
         assert server.holding.read_f32(10) == 21.5 and server.holding[12] == 0
         await client.write_single_coil(3, True)
         with pytest.raises(IllegalDataAddressException, match="function code 15"):
@@ -179,7 +181,7 @@ async def test_on_write():
 
 async def test_on_write_uses_the_addressing():
     async with Thermostat(addressing=(1, 1, 1, 1)) as server, connect(server) as client:
-        await client.write_u16s(0, 5)
+        await client.write_u16(0, 5)
         await client.write_single_coil(0, True)
     assert [call[0] for call in server.calls] == [range(1, 2), range(1, 2)]
 
@@ -191,7 +193,7 @@ async def test_error_in_on_write_stores_nothing():
 
     async with Broken(port=0) as server, connect(server) as client:
         with pytest.raises(ServerDeviceFailureException):
-            await client.write_u16s(0, 5)
+            await client.write_u16(0, 5)
         assert server.holding[0] == 0
 
 

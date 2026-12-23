@@ -85,7 +85,7 @@ async def test_client_all_functions():
         assert await client.read_u16(10) == 0xABCD
         assert await client.read_u16(300, table="input") == 300
 
-        await client.write_u16s(0xFFFF, 5)
+        await client.write_u16(0xFFFF, 5)
         assert await client.read_u16(0xFFFF) == 5
 
 
@@ -131,7 +131,7 @@ async def test_types_and_word_order(wordorder, word_order, dtype, datatype, valu
     async with asyncio.timeout(10), server:
         port = server.port
         async with AIOModbusClient(HOST, port, wordorder=wordorder) as client:
-            await getattr(client, f"write_{dtype}s")(0, value)
+            await getattr(client, f"write_{dtype}")(0, value)
             read = await getattr(client, f"read_{dtype}")(0)
             assert read == pytest.approx(value)
         registers = AsyncModbusTcpClient.convert_to_registers(

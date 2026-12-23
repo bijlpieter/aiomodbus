@@ -27,7 +27,7 @@ There is a method for each data type, so you only scale the values:
 
 ```py
 # Write and read the setpoint
-await client.write_u16s(address=0, data=round(21.5 * 10))
+await client.write_u16(address=0, value=round(21.5 * 10))
 print(await client.read_u16(address=0) / 10)  #> 21.5
 
 # Other data types, here from input registers
@@ -123,7 +123,7 @@ To read a value without writing any code, use the [command line](guide/cli.md).
 The client has a method for each data type, and for each function code of the protocol:
 
 ```py
-await client.write_u16s(address=0, data=215)
+await client.write_u16(address=0, value=215)
 print(await client.read_u16(address=0) / 10)  #> 21.5
 
 print(await client.read_f32(address=0, table="input"))  #> 1234.5
@@ -149,9 +149,9 @@ of handling them for every value. See [Client](guide/client.md) for all the meth
 **When writing**, each value should fit its data type:
 
 ```py
-await client.write_u16s(address=0, data=70000)  # raises struct.error
-await client.write_u16s(address=0, data=21.5)  # raises struct.error
-await client.write_f32s(address=1, data=1e40)  # raises OverflowError
+await client.write_u16(address=0, value=70000)  # raises struct.error
+await client.write_u16(address=0, value=21.5)  # raises struct.error
+await client.write_f32(address=1, value=1e40)  # raises OverflowError
 ```
 
 **When reading**, the number of registers follows from the data type, so you cannot read too few or
@@ -296,7 +296,7 @@ know that, instead of getting an error. Use `validate()` to check the values you
 invalid field:
 
 ```py
-await client.write_u16s(address=0, data=900)  # does not know the limits
+await client.write_u16(address=0, value=900)  # does not know the limits
 boiler = await client.read(Boiler)
 print(boiler.setpoint)  #> 90.0
 

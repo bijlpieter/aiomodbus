@@ -271,7 +271,7 @@ async def test_server():
         with pytest.raises(IllegalDataValueException):
             await client.write_u16s(0, [200, 801])
         with pytest.raises(IllegalDataValueException):
-            await client.write_f32s(5, math.nan)
+            await client.write_f32(5, math.nan)
         assert server.values == make_climate()
 
         # The limits themselves are allowed, also if a float is not stored exactly

@@ -49,7 +49,7 @@ from aiomb.util import (
     check_orders,
     count_registers,
     decode,
-    encode,
+    encode_sequence,
     get_offsets,
     swap_bytes,
 )
@@ -252,6 +252,7 @@ class AIOModbusClient:
         self,
         host: str,
         port: int = 502,
+        *,
         uid: int = 1,
         byteorder: Order = ">",
         wordorder: Order = ">",
@@ -281,7 +282,7 @@ class AIOModbusClient:
         return self._connection is not None and not self._connection.is_closing()
 
     async def request[R: ModbusResponse](
-        self, request: ModbusRequest[R], uid: int | None = None
+        self, request: ModbusRequest[R], *, uid: int | None = None
     ) -> R:
         """
         Send a request and return its response. The address of the request is used as
@@ -323,7 +324,7 @@ class AIOModbusClient:
         return await self.request(request, uid=uid)
 
     async def read_coils(
-        self, address: int, quantity: int = 1, uid: int | None = None
+        self, address: int, quantity: int = 1, *, uid: int | None = None
     ) -> ReadCoilsResponse:
         """Read 1 to 2000 coils (function code 1), see `values` of the response."""
         return await self._read_request(
@@ -331,7 +332,7 @@ class AIOModbusClient:
         )
 
     async def read_discrete_inputs(
-        self, address: int, quantity: int = 1, uid: int | None = None
+        self, address: int, quantity: int = 1, *, uid: int | None = None
     ) -> ReadDiscreteInputsResponse:
         """
         Read 1 to 2000 discrete inputs (function code 2), see `values` of the response.
@@ -341,7 +342,7 @@ class AIOModbusClient:
         )
 
     async def read_holding_registers(
-        self, address: int, quantity: int = 1, uid: int | None = None
+        self, address: int, quantity: int = 1, *, uid: int | None = None
     ) -> ReadHoldingRegistersResponse:
         """
         Read 1 to 125 holding registers (function code 3), as the bytes in `values` of
@@ -352,7 +353,7 @@ class AIOModbusClient:
         )
 
     async def read_input_registers(
-        self, address: int, quantity: int = 1, uid: int | None = None
+        self, address: int, quantity: int = 1, *, uid: int | None = None
     ) -> ReadInputRegistersResponse:
         """
         Read 1 to 125 input registers (function code 4), as the bytes in `values` of the
@@ -366,9 +367,11 @@ class AIOModbusClient:
         self, table: RegisterTable, address: int, quantity: int, uid: int | None
     ) -> bytes:
         if table == "holding":
-            return (await self.read_holding_registers(address, quantity, uid)).values
+            return (
+                await self.read_holding_registers(address, quantity, uid=uid)
+            ).values
         if table == "input":
-            return (await self.read_input_registers(address, quantity, uid)).values
+            return (await self.read_input_registers(address, quantity, uid=uid)).values
         raise ValueError(f"Unknown table: {table!r}")
 
     async def _read_sequence(
@@ -654,14 +657,14 @@ class AIOModbusClient:
         return await self._read_sequence(address, "D", count, uid, table)
 
     async def write_single_coil(
-        self, address: int, value: bool, uid: int | None = None
+        self, address: int, value: bool, *, uid: int | None = None
     ) -> WriteSingleCoilResponse:
         """Write one coil (function code 5)."""
         request = _create_request(WriteSingleCoil, address, self.coil_offset, value)
         return await self.request(request, uid=uid)
 
     async def write_single_register(
-        self, address: int, value: int | float | bytes, uid: int | None = None
+        self, address: int, value: int | float | bytes, *, uid: int | None = None
     ) -> WriteSingleRegisterResponse:
         """
         Write one holding register (function code 6). The value is an integer between
@@ -681,14 +684,14 @@ class AIOModbusClient:
         return await self.request(request, uid=uid)
 
     async def write_multiple_coils(
-        self, address: int, values: list[bool], uid: int | None = None
+        self, address: int, values: list[bool], *, uid: int | None = None
     ) -> WriteMultipleCoilsResponse:
         """Write 1 to 1968 coils (function code 15)."""
         request = _create_request(WriteMultipleCoils, address, self.coil_offset, values)
         return await self.request(request, uid=uid)
 
     async def write_multiple_registers(
-        self, address: int, values: bytes, uid: int | None = None
+        self, address: int, values: bytes, *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """
         Write 1 to 123 holding registers (function code 16). The bytes are sent as is,
@@ -699,122 +702,185 @@ class AIOModbusClient:
         )
         return await self.request(request, uid=uid)
 
-    async def _write_sequence[T](
-        self, address: int, dtype: str, data: T | Sequence[T], uid: int | None = None
+    async def _write_sequence(
+        self, address: int, dtype: str, data: Sequence[Any], uid: int | None
     ) -> WriteMultipleRegistersResponse:
-        """
-        Write one or more values of a struct format character to holding registers.
-        """
-        data = [data] if not isinstance(data, Sequence) else data
-        values = encode(dtype, data, self.byteorder, self.wordorder)
-        return await self.write_multiple_registers(address, values, uid)
+        """Write values of a struct format character to holding registers."""
+        values = encode_sequence(dtype, data, self.byteorder, self.wordorder)
+        return await self.write_multiple_registers(address, values, uid=uid)
 
     async def write_i8s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+        self, address: int, data: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """
         Write signed 8-bit integers to holding registers. Each register holds two, so
         there should be an even number of them.
         """
-        return await self._write_sequence(address, "b", data, uid=uid)
+        return await self._write_sequence(address, "b", data, uid)
 
     async def write_u8s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+        self, address: int, data: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """
         Write unsigned 8-bit integers to holding registers. Each register holds two, so
         there should be an even number of them.
         """
-        return await self._write_sequence(address, "B", data, uid=uid)
+        return await self._write_sequence(address, "B", data, uid)
+
+    async def write_i16(
+        self, address: int, value: int, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write a signed 16-bit integer to holding registers."""
+        return await self._write_sequence(address, "h", [value], uid)
 
     async def write_i16s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+        self, address: int, data: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more signed 16-bit integers to holding registers."""
-        return await self._write_sequence(address, "h", data, uid=uid)
+        """Write consecutive signed 16-bit integers to holding registers."""
+        return await self._write_sequence(address, "h", data, uid)
 
-    async def write_u16s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+    async def write_i32(
+        self, address: int, value: int, *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more unsigned 16-bit integers to holding registers."""
-        return await self._write_sequence(address, "H", data, uid=uid)
+        """Write a signed 32-bit integer to holding registers."""
+        return await self._write_sequence(address, "i", [value], uid)
 
     async def write_i32s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+        self, address: int, data: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more signed 32-bit integers to holding registers."""
-        return await self._write_sequence(address, "i", data, uid=uid)
+        """Write consecutive signed 32-bit integers to holding registers."""
+        return await self._write_sequence(address, "i", data, uid)
 
-    async def write_u32s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+    async def write_i64(
+        self, address: int, value: int, *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more unsigned 32-bit integers to holding registers."""
-        return await self._write_sequence(address, "I", data, uid=uid)
+        """Write a signed 64-bit integer to holding registers."""
+        return await self._write_sequence(address, "q", [value], uid)
 
     async def write_i64s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+        self, address: int, data: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more signed 64-bit integers to holding registers."""
-        return await self._write_sequence(address, "q", data, uid=uid)
+        """Write consecutive signed 64-bit integers to holding registers."""
+        return await self._write_sequence(address, "q", data, uid)
+
+    async def write_u16(
+        self, address: int, value: int, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write an unsigned 16-bit integer to holding registers."""
+        return await self._write_sequence(address, "H", [value], uid)
+
+    async def write_u16s(
+        self, address: int, data: Sequence[int], *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write consecutive unsigned 16-bit integers to holding registers."""
+        return await self._write_sequence(address, "H", data, uid)
+
+    async def write_u32(
+        self, address: int, value: int, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write an unsigned 32-bit integer to holding registers."""
+        return await self._write_sequence(address, "I", [value], uid)
+
+    async def write_u32s(
+        self, address: int, data: Sequence[int], *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write consecutive unsigned 32-bit integers to holding registers."""
+        return await self._write_sequence(address, "I", data, uid)
+
+    async def write_u64(
+        self, address: int, value: int, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write an unsigned 64-bit integer to holding registers."""
+        return await self._write_sequence(address, "Q", [value], uid)
 
     async def write_u64s(
-        self, address: int, data: int | Sequence[int], uid: int | None = None
+        self, address: int, data: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more unsigned 64-bit integers to holding registers."""
-        return await self._write_sequence(address, "Q", data, uid=uid)
+        """Write consecutive unsigned 64-bit integers to holding registers."""
+        return await self._write_sequence(address, "Q", data, uid)
+
+    async def write_f16(
+        self, address: int, value: float, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write a 16-bit float to holding registers."""
+        return await self._write_sequence(address, "e", [value], uid)
 
     async def write_f16s(
-        self, address: int, data: float | Sequence[float], uid: int | None = None
+        self, address: int, data: Sequence[float], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more 16-bit floats to holding registers."""
-        return await self._write_sequence(address, "e", data, uid=uid)
+        """Write consecutive 16-bit floats to holding registers."""
+        return await self._write_sequence(address, "e", data, uid)
+
+    async def write_f32(
+        self, address: int, value: float, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write a 32-bit float to holding registers."""
+        return await self._write_sequence(address, "f", [value], uid)
 
     async def write_f32s(
-        self, address: int, data: float | Sequence[float], uid: int | None = None
+        self, address: int, data: Sequence[float], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more 32-bit floats to holding registers."""
-        return await self._write_sequence(address, "f", data, uid=uid)
+        """Write consecutive 32-bit floats to holding registers."""
+        return await self._write_sequence(address, "f", data, uid)
+
+    async def write_f64(
+        self, address: int, value: float, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write a 64-bit float to holding registers."""
+        return await self._write_sequence(address, "d", [value], uid)
 
     async def write_f64s(
-        self, address: int, data: float | Sequence[float], uid: int | None = None
+        self, address: int, data: Sequence[float], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more 64-bit floats to holding registers."""
-        return await self._write_sequence(address, "d", data, uid=uid)
+        """Write consecutive 64-bit floats to holding registers."""
+        return await self._write_sequence(address, "d", data, uid)
+
+    async def write_c64(
+        self, address: int, value: complex, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write a 64-bit complex number to holding registers."""
+        return await self._write_sequence(address, "F", [value], uid)
 
     async def write_c64s(
-        self, address: int, data: complex | Sequence[complex], uid: int | None = None
+        self, address: int, data: Sequence[complex], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more 64-bit complex numbers to holding registers."""
-        return await self._write_sequence(address, "F", data, uid=uid)
+        """Write consecutive 64-bit complex numbers to holding registers."""
+        return await self._write_sequence(address, "F", data, uid)
+
+    async def write_c128(
+        self, address: int, value: complex, *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """Write a 128-bit complex number to holding registers."""
+        return await self._write_sequence(address, "D", [value], uid)
 
     async def write_c128s(
-        self, address: int, data: complex | Sequence[complex], uid: int | None = None
+        self, address: int, data: Sequence[complex], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
-        """Write one or more 128-bit complex numbers to holding registers."""
-        return await self._write_sequence(address, "D", data, uid=uid)
+        """Write consecutive 128-bit complex numbers to holding registers."""
+        return await self._write_sequence(address, "D", data, uid)
 
     async def _read_bit_table(
         self, table: BitTable, address: int, quantity: int, uid: int | None
     ) -> list[bool]:
         if table == "coil":
-            return (await self.read_coils(address, quantity, uid)).values
-        return (await self.read_discrete_inputs(address, quantity, uid)).values
+            return (await self.read_coils(address, quantity, uid=uid)).values
+        return (await self.read_discrete_inputs(address, quantity, uid=uid)).values
 
     @overload
     async def read[S: Specification](
-        self, target: type[S], uid: int | None = None, *, base: int | Base = 0
+        self, target: type[S], *, uid: int | None = None, base: int | Base = 0
     ) -> S: ...
     @overload
     async def read[T](
-        self, target: Register[T] | Data[T], uid: int | None = None
+        self, target: Register[T] | Data[T], *, uid: int | None = None
     ) -> T: ...
     @overload
-    async def read(self, target: Bit, uid: int | None = None) -> bool: ...
+    async def read(self, target: Bit, *, uid: int | None = None) -> bool: ...
     async def read(
         self,
         target: Register[Any] | Data[Any] | Bit | type[Specification],
-        uid: int | None = None,
         *,
+        uid: int | None = None,
         base: int | Base = 0,
     ) -> Any:
         """
@@ -844,16 +910,17 @@ class AIOModbusClient:
 
     @overload
     async def read_block[T](
-        self, target: Register[T] | Data[T], count: int, uid: int | None = None
+        self, target: Register[T] | Data[T], count: int, *, uid: int | None = None
     ) -> tuple[T, ...]: ...
     @overload
     async def read_block(
-        self, target: Bit, count: int, uid: int | None = None
+        self, target: Bit, count: int, *, uid: int | None = None
     ) -> tuple[bool, ...]: ...
     async def read_block(
         self,
         target: Register[Any] | Data[Any] | Bit,
         count: int,
+        *,
         uid: int | None = None,
     ) -> tuple[Any, ...]:
         """Read `count` consecutive values, starting at the address of `target`."""
@@ -879,18 +946,19 @@ class AIOModbusClient:
         self,
         target: Register[T] | Data[T],
         value: T | Sequence[T],
+        *,
         uid: int | None = None,
     ) -> WriteMultipleRegistersResponse: ...
     @overload
     async def write(
-        self, target: Bit, value: bool | Sequence[bool], uid: int | None = None
+        self, target: Bit, value: bool | Sequence[bool], *, uid: int | None = None
     ) -> WriteMultipleCoilsResponse: ...
     async def write(
         self,
         target: Register[Any] | Data[Any] | Bit | Specification,
         value: Any = _MISSING,
-        uid: int | None = None,
         *,
+        uid: int | None = None,
         base: int | Base = 0,
         only: str | Iterable[str] | None = None,
     ) -> WriteMultipleRegistersResponse | WriteMultipleCoilsResponse | None:

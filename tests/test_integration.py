@@ -157,7 +157,7 @@ async def test_order_on_the_wire(server, byteorder, wordorder, expected):
     async with AIOModbusClient(
         HOST, server.port, byteorder=byteorder, wordorder=wordorder
     ) as client:
-        await client.write_u32s(0, 0xAABBCCDD)
+        await client.write_u32(0, 0xAABBCCDD)
         assert (await client.read_holding_registers(0, 2)).values.hex() == expected
 
 
@@ -225,7 +225,7 @@ async def test_read_bits(server, byteorder):
 async def test_last_address_is_usable(server):
     async with AIOModbusClient(HOST, server.port) as client:
         await client.write_multiple_coils(0xFFFF, [True])
-        await client.write_u16s(0xFFFF, 9)
+        await client.write_u16(0xFFFF, 9)
         assert (await client.read_coils(0xFFFF)).values == [True]
         assert await client.read_u16(0xFFFF) == 9
         with pytest.raises(IllegalDataAddressException):
@@ -239,7 +239,7 @@ async def test_address_errors_show_the_sent_address():
     with pytest.raises(IllegalDataAddressException, match=message):
         await client.read_u16(1)
     with pytest.raises(IllegalDataAddressException, match=message):
-        await client.write_u16s(1, 5)
+        await client.write_u16(1, 5)
     with pytest.raises(IllegalDataAddressException, match=r"^Address 65536 is .*coils"):
         await client.write_multiple_coils(0x10000, [True, False])
 

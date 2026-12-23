@@ -12,12 +12,15 @@ The snippets assume that they run in an `async` function with a connected `clien
 | ------------ | -------------- | --------------------------------------------------------------- |
 | `host`       | *(required)*   | Hostname or IP address of the server                            |
 | `port`       | `502`          | TCP port                                                        |
-| `uid`        | `1`            | Default unit ID; override it per request with `uid=...`         |
+| `uid`        | `1`            | Default unit ID, see below                                      |
 | `byteorder`  | `">"`          | See [byte and word order](#byte-and-word-order)                 |
 | `wordorder`  | `">"`          | See [byte and word order](#byte-and-word-order)                 |
 | `addressing` | `"zero-based"` | See [addressing](#addressing)                                   |
 | `timeout`    | `10.0`         | Seconds a request may take, see [timeouts](#timeouts)           |
 | `idle_timeout` | `300.0`      | Seconds without requests after which the connection is closed   |
+
+All options after `port` should be passed by name. Every method that sends a request also takes a `uid`, to use
+another unit ID than the default: `await client.read_u16(0, uid=2)`.
 
 ## Connection
 
@@ -58,7 +61,7 @@ await client.read_f32s(address=20, count=3)   # a tuple of 3 floats, from 6 regi
 await client.read_u16(address=7, table="input")  # from an input register
 ```
 
-They read holding registers, unless you pass `table="input"`. Pass `table` and `uid` by name. One request reads at most 125 registers,
+They read holding registers, unless you pass `table="input"`. One request reads at most 125 registers,
 so for example 62 values of 32 bits. `read_i8s` and `read_u8s` need an even `count`, since each
 register holds two values.
 
@@ -79,7 +82,7 @@ These take a `quantity` of registers (1 by default), and also accept `table="inp
 await client.write_multiple_registers(address=200, values=b"AB-123\0\0")
 print(await client.read_str(address=200, quantity=4))  #> AB-123
 
-await client.write_u16s(address=210, data=0b1001)
+await client.write_u16(address=210, value=0b1001)
 bits = await client.read_bits(address=210)
 print(bits[:4])  #> [True, False, False, True]
 ```
@@ -125,21 +128,23 @@ await client.write_single_register(address=123, value=42)
 await client.write_multiple_registers(address=69, values=b"abcdefgh")
 ```
 
-To write typed values to holding registers, pass one value or a sequence to:
+To write typed values to holding registers, use the method of the data type. As for reading, the singular one
+takes one value, and the plural one a sequence:
 
-| Type             | Methods                                            |
-| ---------------- | -------------------------------------------------- |
-| Signed integer   | `write_i8s` `write_i16s` `write_i32s` `write_i64s` |
-| Unsigned integer | `write_u8s` `write_u16s` `write_u32s` `write_u64s` |
-| Float            | `write_f16s` `write_f32s` `write_f64s`             |
-| Complex          | `write_c64s` `write_c128s`                         |
+| Type             | One value                           | Several values                                     |
+| ---------------- | ----------------------------------- | -------------------------------------------------- |
+| Signed integer   | `write_i16` `write_i32` `write_i64` | `write_i8s` `write_i16s` `write_i32s` `write_i64s` |
+| Unsigned integer | `write_u16` `write_u32` `write_u64` | `write_u8s` `write_u16s` `write_u32s` `write_u64s` |
+| Float            | `write_f16` `write_f32` `write_f64` | `write_f16s` `write_f32s` `write_f64s`             |
+| Complex          | `write_c64` `write_c128`            | `write_c64s` `write_c128s`                         |
 
 ```py
-await client.write_u32s(address=10, data=123456)
+await client.write_u32(address=10, value=123456)
 await client.write_f32s(address=20, data=[1.5, 2.5, 3.5])
 ```
 
-These always use function code 16. `write_i8s` and `write_u8s` need an even number of
+These always use function code 16, also for a single register. Use `write_single_register` for devices that only
+support function code 6. `write_i8s` and `write_u8s` need an even number of
 values, since each register holds two.
 
 ## Byte and word order
@@ -185,7 +190,7 @@ is always the high byte of the register. Coils and discrete inputs are single bi
 ```py
 client = AIOModbusClient(host="127.0.0.1", port=5020, wordorder="<")
 
-await client.write_u32s(address=40, data=0xAABBCCDD)
+await client.write_u32(address=40, value=0xAABBCCDD)
 print(hex(await client.read_u32(address=40)))  #> 0xaabbccdd
 
 # The raw bytes still have their words swapped

@@ -95,7 +95,7 @@ async def test_unit_ids():
             connect(proxy) as client,
         ):
             for uid in (1, 2, 3):
-                await client.write_u16s(uid, uid, uid=uid)
+                await client.write_u16(uid, uid, uid=uid)
             assert (a.registers, a.uids) == ({1: 1}, [1])
             assert (b.registers, b.uids) == ({2: 2, 3: 3}, [2, 1])
             with pytest.raises(GatewayPathUnavailableException):
@@ -124,7 +124,7 @@ async def test_custom_route():
             assert await client.read_u16(100) == 2
             assert (low.uids, high.uids) == ([1], [5])
             with pytest.raises(IllegalFunctionException) as info:
-                await client.write_u16s(0, 1)
+                await client.write_u16(0, 1)
             assert info.value.fc() == 16
         assert not high_client.is_connected()
 
@@ -206,12 +206,12 @@ async def test_max_concurrent(max_concurrent):
     active = highest = 0
 
     class CountingClient(AIOModbusClient):
-        async def request(self, request, uid=None):
+        async def request(self, request, *, uid=None):
             nonlocal active, highest
             active += 1
             highest = max(highest, active)
             try:
-                return await super().request(request, uid)
+                return await super().request(request, uid=uid)
             finally:
                 active -= 1
 

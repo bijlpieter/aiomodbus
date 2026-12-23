@@ -82,11 +82,11 @@ class AIOModbusServer:
         self,
         host: str = "127.0.0.1",
         port: int = 502,
+        *,
         total_timeout: float = 20.0,
         read_timeout: float = 10.0,
         handle_timeout: float = 10.0,
         write_timeout: float = 10.0,
-        *,
         unimplemented: Literal["error", "zeros"] = "error",
     ):
         if unimplemented not in ("error", "zeros"):
@@ -431,7 +431,12 @@ class AIOModbusMemoryServer(AIOModbusServer):
         write_timeout: float = 10.0,
     ):
         super().__init__(
-            host, port, total_timeout, read_timeout, handle_timeout, write_timeout
+            host,
+            port,
+            total_timeout=total_timeout,
+            read_timeout=read_timeout,
+            handle_timeout=handle_timeout,
+            write_timeout=write_timeout,
         )
         if any(ranges is not None for ranges in (holding, input, coils, discrete)):
             holding = () if holding is None else holding
@@ -550,6 +555,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         values: S,
         host: str = "127.0.0.1",
         port: int = 502,
+        *,
         byteorder: Order = ">",
         wordorder: Order = ">",
         addressing: Addressing = "zero-based",
@@ -559,7 +565,12 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         write_timeout: float = 10.0,
     ):
         super().__init__(
-            host, port, total_timeout, read_timeout, handle_timeout, write_timeout
+            host,
+            port,
+            total_timeout=total_timeout,
+            read_timeout=read_timeout,
+            handle_timeout=handle_timeout,
+            write_timeout=write_timeout,
         )
         self.values = values
         self.byteorder: Order = byteorder

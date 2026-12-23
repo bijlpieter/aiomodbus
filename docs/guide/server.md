@@ -208,6 +208,8 @@ async with AIOModbusDummy(port=0) as server:
 | `total_timeout`  | `20.0`        | Seconds for a whole request cycle, including waiting for it |
 | `unimplemented`  | `"error"`     | What methods do that are not overridden, or `"zeros"`  |
 
+Pass everything except `host` and `port` by name.
+
 Modbus TCP has no authentication or encryption, so only expose a server on networks you
 trust.
 

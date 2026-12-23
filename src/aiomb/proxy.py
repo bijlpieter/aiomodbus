@@ -33,11 +33,11 @@ class AIOModbusProxy(AIOModbusServer):
         port: TCP port to listen on, use 0 to pick a free one (see the `port` property).
         max_concurrent: How many requests each target gets at the same time. Others
             wait for their turn, as many devices only support one.
-        handle_timeout: Seconds that a request may take, including waiting for others.
-            Should be longer than the `timeout` of the clients.
         total_timeout: Seconds for a whole request, including waiting for it.
         read_timeout: Seconds to wait for a request, so idle clients are disconnected
             after this.
+        handle_timeout: Seconds that a request may take, including waiting for others.
+            Should be longer than the `timeout` of the clients.
         write_timeout: Seconds that sending the response may take.
 
     Override `route` or `handle` to change what it does. The methods for each type of
@@ -51,18 +51,19 @@ class AIOModbusProxy(AIOModbusServer):
         target: AIOModbusClient | Mapping[int, Target],
         host: str = "127.0.0.1",
         port: int = 502,
+        *,
         max_concurrent: int = 1,
-        handle_timeout: float = 15.0,
         total_timeout: float = 30.0,
         read_timeout: float = 10.0,
+        handle_timeout: float = 15.0,
         write_timeout: float = 10.0,
     ):
         super().__init__(
             host,
             port,
-            handle_timeout=handle_timeout,
             total_timeout=total_timeout,
             read_timeout=read_timeout,
+            handle_timeout=handle_timeout,
             write_timeout=write_timeout,
         )
         if max_concurrent < 1:

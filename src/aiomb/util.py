@@ -99,6 +99,18 @@ def encode(
     return data
 
 
+def encode_sequence(
+    dtype: str, values: Sequence[Any], byteorder: Order, wordorder: Order
+) -> bytes:
+    """The same as `encode`, with a clear error if `values` is a single value."""
+    if not isinstance(values, Sequence):
+        raise TypeError(
+            f"Should be a sequence of values, not {values!r}. Use the method without an"
+            " s at the end for a single value, such as `write_f32`"
+        )
+    return encode(dtype, values, byteorder, wordorder)
+
+
 def decode(
     dtype: str, data: bytes, byteorder: Order, wordorder: Order
 ) -> tuple[Any, ...]:
