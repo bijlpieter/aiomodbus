@@ -8,14 +8,17 @@ and when to use it.
 
 The examples on this page use a boiler with these values:
 
-| Address | Value       | Stored as                                      |
-| ------- | ----------- | ---------------------------------------------- |
-| Holding register 0        | Setpoint    | `u16` in tenths of a degree, between 5 and 80 °C |
-| Holding registers 1 and 2 | Energy used | `f32` in kWh                     |
-| Holding registers 10 to 13 | Model      | Text of at most 8 characters     |
-| Coil 0                    | Pump        | On or off                        |
+| Address                  | Value       | Stored as                                        |
+| ------------------------ | ----------- | ------------------------------------------------ |
+| Holding register 0       | Setpoint    | `u16` in tenths of a degree, between 5 and 80 °C |
+| Coil 0                   | Pump        | On or off                                        |
+| Input registers 0 and 1  | Energy used | `f32` in kWh                                     |
+| Input registers 2 to 5   | Model       | Text of at most 8 characters                     |
 
-They assume that they run in an `async` function with a connected `client`. A comment such as `#> 21.5` shows
+You can read and write the setpoint and the pump. The energy and the model are in input registers, which are
+read-only.
+
+The examples assume that they run in an `async` function with a connected `client`. A comment such as `#> 21.5` shows
 what a line prints, and `# raises ValueError` marks a line that fails.
 
 ### 1. Simple data types
@@ -27,24 +30,17 @@ There is a method for each data type, so you only scale the values:
 await client.write_u16s(address=0, data=round(21.5 * 10))
 print(await client.read_u16(address=0) / 10)  #> 21.5
 
-# Other data types
-await client.write_f32s(address=1, data=1234.5)
-print(await client.read_f32(address=1))  #> 1234.5
+# Other data types, here from input registers
+print(await client.read_f32(address=0, table="input"))  #> 1234.5
+print(await client.read_str(address=2, quantity=4, table="input"))  #> B-200
 
 # Several values in a row, such as the setpoints of 3 rooms
 await client.write_u16s(address=20, data=[195, 200, 210])
 print(await client.read_u16s(address=20, count=3))  #> (195, 200, 210)
 
-# Text
-await client.write_multiple_registers(address=10, values=b"B-200\0\0\0")
-print(await client.read_str(address=10, quantity=4))  #> B-200
-
 # Coils
 await client.write_single_coil(address=0, value=True)
 print((await client.read_coils(address=0)).values)  #> [True]
-
-# Input registers
-print(await client.read_u16(address=7, table="input"))  #> 7
 ```
 
 ### 2. Registers
@@ -55,9 +51,9 @@ Describe each value once. After that, you only use its name:
 from aiomb import Coil, Register, String
 
 SETPOINT = Register(address=0, gain=10, min=5, max=80)
-ENERGY = Register(address=1, dtype="f32")
-MODEL = String(address=10, quantity=4)
 PUMP = Coil(address=0)
+ENERGY = Register(address=0, dtype="f32", table="input")
+MODEL = String(address=2, quantity=4, table="input")
 
 # Write and read the setpoint, without scaling it yourself
 await client.write(SETPOINT, 21.5)
@@ -67,9 +63,9 @@ print(await client.read(SETPOINT))  #> 21.5
 await client.write(SETPOINT, 90)  # raises ValueError
 
 # Other types of values work the same way
+await client.write(PUMP, True)
 print(await client.read(ENERGY))  #> 1234.5
 print(await client.read(MODEL))  #> B-200
-await client.write(PUMP, True)
 
 # Several values in a row
 ROOMS = Register(address=20, gain=10)
@@ -89,23 +85,23 @@ from aiomb import Specification
 
 class Boiler(Specification):
     setpoint: Annotated[float, Register(address=0, gain=10, min=5, max=80)]
-    energy: Annotated[float, Register(address=1, dtype="f32")]
-    model: Annotated[str, String(address=10, quantity=4)]
     pump: Annotated[bool, Coil(address=0)]
+    energy: Annotated[float, Register(address=0, dtype="f32", table="input")]
+    model: Annotated[str, String(address=2, quantity=4, table="input")]
 
 
 # Read everything
 boiler = await client.read(Boiler)
-print(boiler)  #> Boiler(setpoint=21.5, energy=1234.5, model='B-200', pump=True)
+print(boiler)  #> Boiler(setpoint=21.5, pump=True, energy=1234.5, model='B-200')
 
-# Change some of the values
+# Change some of the values, `only` leaves out the read-only ones
 boiler.setpoint = 19.5
 boiler.pump = False
 await client.write(boiler, only=["setpoint", "pump"])
 
 # Invalid values are refused before anything is sent
 boiler.setpoint = 90
-await client.write(boiler)  # raises ValueError
+await client.write(boiler, only=["setpoint", "pump"])  # raises ValueError
 
 # Read a single value of the device
 print(await client.read(Boiler.registers()["setpoint"]))  #> 19.5
@@ -147,11 +143,12 @@ The client has a method for each data type, and for each function code of the pr
 
 ```py
 await client.write_u16s(address=0, data=215)
-await client.write_f32s(address=1, data=1234.5)
-
 print(await client.read_u16(address=0) / 10)  #> 21.5
-print(await client.read_f32(address=1))  #> 1234.5
+
+print(await client.read_f32(address=0, table="input"))  #> 1234.5
 ```
+
+They use holding registers, unless you read with `table="input"`.
 
 Use `read_f32s` to read several floats at once, and `read_str`, `read_bytes` or `read_bits` for data
 that is not a number.
@@ -212,7 +209,7 @@ which values are allowed. After that, you only work with the real value:
 from aiomb import Register
 
 SETPOINT = Register(address=0, gain=10, min=5, max=80)
-ENERGY = Register(address=1, dtype="f32")
+ENERGY = Register(address=0, dtype="f32", table="input")
 
 await client.write(SETPOINT, 21.5)  # stored as 215
 print(await client.read(SETPOINT))  #> 21.5
@@ -241,7 +238,7 @@ of the client.
 ```py
 await client.write(SETPOINT, 90)  # raises ValueError
 await client.write(SETPOINT, None)  # raises ValueError
-await client.write(Register(address=0, table="input"), 1)  # raises ValueError
+await client.write(ENERGY, 0.0)  # raises ValueError
 ```
 
 - The value is within `min` and `max`, is one of `allowed`, and is a member of the `enum`.
@@ -276,8 +273,8 @@ Type checkers also know which type of value a register has, such as `float | Non
 ## Specifications in detail
 
 A [`Specification`](guide/specifications.md) describes all the values of a device as a class.
-You read and write them together, as normal attributes. To keep it short, this one only has the first two
-values of the boiler:
+You read and write them together, as normal attributes. To keep it short, this one leaves out the
+model of the boiler:
 
 ```py
 from typing import Annotated
@@ -287,18 +284,19 @@ from aiomb import Specification
 
 class Boiler(Specification):
     setpoint: Annotated[float, Register(address=0, gain=10, min=5, max=80)]
-    energy: Annotated[float, Register(address=1, dtype="f32")]
+    pump: Annotated[bool, Coil(address=0)]
+    energy: Annotated[float, Register(address=0, dtype="f32", table="input")]
 
 
-boiler = await client.read(Boiler)  # one request, for all 3 registers
-print(boiler)  #> Boiler(setpoint=90.0, energy=1234.5)
+boiler = await client.read(Boiler)
+print(boiler)  #> Boiler(setpoint=90.0, pump=False, energy=1234.5)
 
 boiler.setpoint = 21.5
 await client.write(boiler, only=["setpoint"])
 ```
 
-Values that are next to each other are combined into as few requests as possible. Fields can also
-follow each other without repeating their address, and a specification can contain
+Values that are next to each other in the same table are combined into as few requests as possible. Here, each
+value is in a different table, so this takes three requests. Fields can also follow each other without repeating their address, and a specification can contain
 [others](guide/specifications.md#nesting), such as the three phases of a meter.
 
 ### What it adds
@@ -323,13 +321,14 @@ value means that nothing is written:
 
 ```py
 boiler.setpoint = 90
-boiler.energy = 0.0
-await client.write(boiler)  # raises ValueError
-print(await client.read(ENERGY))  #> 1234.5
+boiler.pump = True
+await client.write(boiler, only=["setpoint", "pump"])  # raises ValueError
+print(await client.read(PUMP))  #> False
 ```
 
 It also checks that the names in `only` exist, that lists still have the right length, and that you
-do not write read-only fields.
+do not write read-only fields. A specification with read-only fields, like this one, can only be written
+with `only`.
 
 **Whenever you want**, with `validate()`. As with registers, reading does not check the limits, so
 use this if you want to know whether a device returned valid values. The error lists every invalid

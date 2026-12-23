@@ -1,5 +1,5 @@
 """
-Runs the Python examples in the README and documentation, against an `AIOModbusDummy`.
+Runs the Python examples in the README and documentation, against a server in memory.
 
 These comments at the end of a statement are checked:
 - `#> text`: a call to `print` that prints exactly this.
@@ -11,12 +11,14 @@ import asyncio
 import inspect
 import re
 import socket
+import struct
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from aiomb import AIOModbusClient, AIOModbusDummy
+from aiomb.functions import ReadInputRegisters
 
 DOCS = Path(__file__).parent.parent / "docs"
 PAGES = [
@@ -25,6 +27,19 @@ PAGES = [
     DOCS / "levels.md",
     *sorted(set(DOCS.glob("guide/*.md")) - {DOCS / "guide" / "cli.md"}),
 ]
+
+
+class Boiler(AIOModbusDummy):
+    """The device in the overview, with its energy and model as input registers."""
+
+    INPUTS = struct.pack(">f8s", 1234.5, b"B-200")
+
+    async def handle(self, request, uid):
+        if isinstance(request, ReadInputRegisters):
+            start, stop = 2 * request.address, 2 * (request.address + request.quantity)
+            assert stop <= len(self.INPUTS)
+            return request.make_response(values=self.INPUTS[start:stop])
+        return await super().handle(request, uid)
 
 
 def get_free_port() -> int:
@@ -75,6 +90,7 @@ async def test_examples(page: Path):
     examples = re.findall(r"```py\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
     assert examples
 
+    server = Boiler if page.stem == "levels" else AIOModbusDummy
     port = get_free_port()
     namespace: dict[str, Any] = {"__name__": "docs", "asyncio": asyncio}
     for source in examples:
@@ -85,7 +101,7 @@ async def test_examples(page: Path):
 
     async with (
         asyncio.timeout(10),
-        AIOModbusDummy(port=port),
+        server(port=port),
         AIOModbusClient("127.0.0.1", port) as client,
     ):
         for source in examples:
