@@ -260,7 +260,6 @@ INVALID = [
     "05 0003 1234",  # Not a coil value
     "0f 0013 0000 00",
     "0f 0000 07b1 f7" + "00" * 247,
-    "0f 0013 000a 01 cd01",  # Byte count does not match
     "0f ffff 0002 01 03",
     "10 0001 0000 00",
     "10 0000 007c f8" + "00" * 248,
@@ -287,6 +286,14 @@ def make_random_request(rng: random.Random) -> bytes:
     quantity = rng.randint(1, 123)
     data = rng.randbytes(quantity * 2)
     return struct.pack(">BHHB", fc, address, quantity, len(data)) + data
+
+
+async def test_server_refuses_wrong_byte_count():
+    # Not compared, as pymodbus answers with exception 1 since version 3.17. According
+    # to the specification of the protocol, it should be 3.
+    async with asyncio.timeout(10), AIOModbusDummy(port=0) as server:
+        pdu = bytes.fromhex("0f 0013 000a 01 cd01")
+        assert (await exchange(server.port, [pdu]))[0][7:] == b"\x8f\x03"
 
 
 async def test_servers_respond_identically():
