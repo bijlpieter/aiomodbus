@@ -168,3 +168,45 @@ def test_invalid_order(name):
 
         class _(Specification, **options):
             pass
+
+
+class Swapped(Specification, wordorder="<"):
+    name: Annotated[str, String(address=0, quantity=2, byteorder="<")]
+    follows: str
+    normal: Annotated[str, String(address=4, quantity=2)]
+    mac: Annotated[bytes, Bytes(address=6, quantity=1, byteorder="<")]
+
+
+@pytest.mark.parametrize("byteorder, wordorder", ORDERS)
+async def test_swapped_text_and_bytes(dummy, byteorder, wordorder):
+    """Only their own byte order applies, not those of the client or class."""
+    values = Swapped(name="abc", follows="defg", normal="hijk", mac=b"\1\2")
+    expected = b"ba\0c" + b"edgf" + b"hijk" + b"\2\1"
+    options: dict[str, Any] = {"byteorder": byteorder, "wordorder": wordorder}
+    async with connect(dummy, **options) as client:
+        await client.write(values)
+        assert stored(dummy, 0, 7) == expected.hex()
+        assert await client.read(Swapped) == values
+
+        name = String(address=0, quantity=2, byteorder="<")
+        assert await client.read_block(name, 2) == ("abc", "defg")
+        await client.write(name, ["x", "yz"])
+        assert stored(dummy, 0, 4) == b"\0x\0\0zy\0\0".hex()
+        assert await client.read_str(2, 2, byteorder="<") == "yz"
+        assert await client.read_str(4, 2) == "hijk"
+
+    server = AIOModbusSpecificationServer(values, port=0, **options)
+    async with server, connect(server, **options) as client:
+        assert await client.read_bytes(0, 7) == expected
+        await client.write(name, "new")
+        assert server.values.name == "new"
+
+
+async def test_invalid_byteorder_of_text(dummy):
+    order: Any = "little"
+    for cls in (String, Bytes):
+        with pytest.raises(ValueError, match="byteorder should be"):
+            cls(address=0, quantity=1, byteorder=order)
+    async with connect(dummy) as client:
+        with pytest.raises(ValueError, match="byteorder should be"):
+            await client.read_str(0, byteorder=order)

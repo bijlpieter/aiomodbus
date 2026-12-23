@@ -41,7 +41,7 @@ from aiomb.register import (
     encode_values,
 )
 from aiomb.specification import Base, Specification, get_base_offsets
-from aiomb.util import Addressing, decode, encode, get_offsets
+from aiomb.util import Addressing, decode, encode, get_offsets, swap_bytes
 
 # None is a valid value, for registers with a nan
 _MISSING: Any = object()
@@ -390,15 +390,22 @@ class AIOModbusClient:
         *,
         uid: int | None = None,
         table: RegisterTable = "holding",
+        byteorder: Literal["<", ">"] = ">",
         encoding: str = "utf-8",
         errors: str = "strict",
     ) -> str:
         """
         Read text from 1 to 125 registers, which hold 2 bytes each. Null characters at
-        the end are removed, as devices use those to fill unused registers. Like for
-        `read_bytes`, `byteorder` and `wordorder` do not apply.
+        the end are removed, as devices use those to fill unused registers.
+
+        The orders of the client do not apply. Use `byteorder="<"` here if the two bytes
+        of each register are swapped, such as "BA" instead of "AB".
         """
+        if byteorder not in ("<", ">"):
+            raise ValueError(f'The byteorder should be "<" or ">": {byteorder!r}')
         data = await self._read_registers(table, address, quantity, uid)
+        if byteorder == "<":
+            data = swap_bytes(data)
         return data.decode(encoding, errors).rstrip("\0")
 
     async def read_bits(

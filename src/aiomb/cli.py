@@ -216,7 +216,12 @@ def make_location(args: argparse.Namespace, quantity: int = 1) -> Location:
         return cls(address=args.address)
     if args.type in ("str", "bytes"):
         cls = String if args.type == "str" else Bytes
-        return cls(address=args.address, quantity=quantity, table=args.table)
+        return cls(
+            address=args.address,
+            quantity=quantity,
+            table=args.table,
+            byteorder="<" if args.byteorder == "little" else ">",
+        )
     dtype = "u16" if args.type == "bits" else args.type
     return Register(address=args.address, dtype=dtype, gain=args.gain, table=args.table)
 

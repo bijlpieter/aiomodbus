@@ -37,7 +37,7 @@ aiomb read 192.168.1.50 0 --watch 2                  # repeat every 2 seconds
 | `--table`      | `holding` (default), `input`, `coil` or `discrete`                           |
 | `--gain`       | The stored value is divided by this                                          |
 | `--uid`        | The unit ID, 1 by default                                                    |
-| `--byteorder`, `--wordorder` | `big` (default) or `little`, see [byte and word order](client.md#byte-and-word-order) |
+| `--byteorder`, `--wordorder` | `big` (default) or `little`, see [byte and word order](client.md#byte-and-word-order). Text and bytes only use `--byteorder` |
 | `--addressing` | `zero-based` (default), `one-based` or `prefix-convention`, see [addressing](client.md#addressing) |
 | `--timeout`    | In seconds, 5 by default                                                     |
 | `--watch`      | Repeat after this many seconds, until you press Ctrl+C                       |

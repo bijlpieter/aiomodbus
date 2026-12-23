@@ -79,11 +79,13 @@ The most specific one applies: that of the `Register`, then of the class, and th
 - Fields without an annotation copy the order of the `Register` before them, like its other settings.
 - A [nested](#nesting) specification keeps its own order. If it has none, that of the class around it applies.
 - A subclass has the order of its parent, unless it sets another.
+- These orders do not apply to [text and bytes](registers.md#text-and-bytes), which have a `byteorder` of their
+  own.
 
 ## Text and bytes
 
 Annotate a `str` with a [`String`](registers.md#text-and-bytes), and `bytes` with `Bytes`. Fields that
-follow one have the same `quantity`:
+follow one have the same `quantity` and other settings:
 
 ```py
 from aiomb import Bytes, String

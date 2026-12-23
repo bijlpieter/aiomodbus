@@ -142,8 +142,9 @@ await client.write(MAC_ADDRESS, bytes.fromhex("0123456789ab"))
 print((await client.read(MAC_ADDRESS)).hex(":"))  #> 01:23:45:67:89:ab
 ```
 
-- Both accept `table="input"`, and the `quantity` is at most 123. The byte and word order of the client
-  do not apply.
+- Both accept `table="input"`, and the `quantity` is at most 123.
+- The byte and word order of the client or specification do not apply. If your device swaps the two bytes of
+  each register, so that you read `BA1-32` instead of `AB-123`, add `byteorder="<"`.
 - Text that is shorter is filled up with null characters, which are removed again when reading. Text that is
   too long is refused instead of cut off.
 - Text is stored as UTF-8, use `encoding` to change that. With UTF-8, some characters take up several

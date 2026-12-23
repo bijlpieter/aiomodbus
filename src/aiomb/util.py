@@ -58,6 +58,13 @@ def _rle_decode(s: str) -> str:
     return re.sub(r"(\d+)(\D)", lambda m: int(m.group(1)) * m.group(2), s)
 
 
+def swap_bytes(data: bytes) -> bytes:
+    """Swap the two bytes of each register."""
+    swapped = bytearray(data)
+    swapped[::2], swapped[1::2] = data[1::2], data[::2]
+    return bytes(swapped)
+
+
 def swap_words(data: bytes, fmt: str) -> bytes:
     """
     Reverse the order of the 16-bit words within each value of the struct format `fmt`,

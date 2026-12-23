@@ -66,6 +66,8 @@ def run(server, capsys):
         ("--type c64", ["1+2j"], [0x3F80, 0, 0x4000, 0], "0: (1+2j)\n"),
         ("--type bytes", ["01 02 ff 00"], [0x0102, 0xFF00], "0: 01 02 ff 00\n"),
         ("--type str", ["abc"], [0x6162, 0x6300], "0: abc\n"),
+        ("--type str --byteorder little", ["abc"], [0x6261, 0x0063], "0: abc\n"),
+        ("--type bytes --byteorder little", ["01 02"], [0x0201], "0: 01 02\n"),
     ],
 )
 async def test_write_and_read(run, server, options, values, registers, output):

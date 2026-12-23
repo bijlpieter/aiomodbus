@@ -88,7 +88,8 @@ print(bits[:4])  #> [True, False, False, True]
 - The bits of each register start at the least significant one, so `bits[3]` is bit 3 of the first
   register, and `bits[16]` is bit 0 of the second. If each bit has a meaning, a `Flag` is often
   [more convenient](registers.md#enums).
-- The byte and word order of the client do not apply to `read_str` and `read_bytes`.
+- The byte and word order of the client do not apply to `read_str` and `read_bytes`. If the two bytes of each
+  register are swapped, use `read_str(..., byteorder="<")`.
 - To write text, or to use it in a specification, describe it with a
   [`String`](registers.md#text-and-bytes).
 
@@ -176,7 +177,7 @@ them exactly as they are on the wire:
 | `write_single_register`                                           | Not for `bytes` | No        |
 | `read_holding_registers`, `read_input_registers`, `write_multiple_registers` | No | No          |
 | `client.request`, with your own [requests](requests.md)           | No            | No          |
-| Text and bytes: `read_str`, `read_bytes`, `String` and `Bytes`    | No            | No          |
+| Text and bytes: `read_str`, `read_bytes`, `String` and `Bytes`    | No, `read_str`, `String` and `Bytes` have their own | No |
 
 Types of 16 bits only have a byte order, as they fit in one register. 8-bit values have neither: the first one
 is always the high byte of the register. Coils and discrete inputs are single bits, so they have no order.

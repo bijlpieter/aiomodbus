@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 
-from aiomb.util import Order, decode, encode
+from aiomb.util import Order, decode, encode, swap_bytes
 
 type RealDType = Literal[
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f16", "f32", "f64"
@@ -342,10 +342,13 @@ class Data[T]:
     address: int
     quantity: int
     table: RegisterTable = "holding"
+    byteorder: Order = ">"
 
     def __post_init__(self) -> None:
         if self.table not in ("holding", "input"):
             raise ValueError(f"Unknown table: {self.table!r}")
+        if self.byteorder not in ("<", ">"):
+            raise ValueError(f'The byteorder should be "<" or ">": {self.byteorder!r}')
         if not (1 <= self.quantity <= self.MAX_QUANTITY):
             raise ValueError(f"Quantity must be between 1 and {self.MAX_QUANTITY}")
 
@@ -376,8 +379,7 @@ class Data[T]:
 @dataclass(frozen=True, kw_only=True)
 class String(Data[str]):
     """
-    Describes text stored in registers, which hold 2 bytes each. The byte and word order
-    do not apply.
+    Describes text stored in registers, which hold 2 bytes each.
 
     Shorter text is filled up with null characters, which are removed when reading.
     Bytes that are not valid text are read as "\ufffd", which cannot be written.
@@ -386,6 +388,8 @@ class String(Data[str]):
         address: Address of the first register.
         quantity: The number of registers, 1 to 123.
         table: Either "holding", or "input" for read-only input registers.
+        byteorder: Use "<" if the two bytes of each register are swapped. That of the
+            client or specification does not apply.
         encoding: How the text is stored, such as "utf-8" or "ascii".
     """
 
@@ -424,14 +428,15 @@ class String(Data[str]):
 @dataclass(frozen=True, kw_only=True)
 class Bytes(Data[bytes]):
     """
-    Describes bytes stored in registers, which hold 2 each. The byte and word order do
-    not apply.
+    Describes bytes stored in registers, which hold 2 each.
 
     Attributes:
         address: Address of the first register.
         quantity: The number of registers, 1 to 123. Values have exactly twice as many
             bytes.
         table: Either "holding", or "input" for read-only input registers.
+        byteorder: Use "<" if the two bytes of each register are swapped. That of the
+            client or specification does not apply.
     """
 
     python_type = bytes
@@ -492,11 +497,13 @@ def encode_values(
 ) -> bytes:
     """
     Convert consecutive stored values to bytes. The orders are those of the client or
-    server, which the register can override.
+    server, which the register can override. They do not apply to text and bytes.
     """
-    if isinstance(target, Register):
-        byteorder = target.byteorder or byteorder
-        wordorder = target.wordorder or wordorder
+    if isinstance(target, Data):
+        data = b"".join(raw)
+        return swap_bytes(data) if target.byteorder == "<" else data
+    byteorder = target.byteorder or byteorder
+    wordorder = target.wordorder or wordorder
     return encode(target.fmt * len(raw), raw, byteorder, wordorder)
 
 
@@ -507,8 +514,10 @@ def decode_values(
     wordorder: Order,
 ) -> tuple[Any, ...]:
     """The reverse of `encode_values`."""
-    if isinstance(target, Register):
-        byteorder = target.byteorder or byteorder
-        wordorder = target.wordorder or wordorder
     count = len(data) // target.size
+    if isinstance(target, Data):
+        data = swap_bytes(data) if target.byteorder == "<" else data
+        return struct.unpack(target.fmt * count, data)
+    byteorder = target.byteorder or byteorder
+    wordorder = target.wordorder or wordorder
     return decode(target.fmt * count, data, byteorder, wordorder)
