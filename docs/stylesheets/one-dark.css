@@ -1,0 +1,79 @@
+/* The colors of Atom's One Dark, for the dark mode of the site */
+
+[data-md-color-scheme="slate"],
+[data-md-color-scheme="slate"][data-md-color-primary] {
+  --od-background: #282c34;
+  --od-background-dark: #21252b;
+  --od-foreground: #abb2bf;
+  --od-bright: #d7dae0;
+  --od-comment: #8a919e; /* Lighter than the original, as comments show the output */
+  --od-red: #e06c75;
+  --od-orange: #d19a66;
+  --od-yellow: #e5c07b;
+  --od-green: #98c379;
+  --od-cyan: #56b6c2;
+  --od-blue: #61afef;
+  --od-purple: #c678dd;
+
+  /* Page */
+  --md-default-bg-color: var(--od-background);
+  --md-default-bg-color--light: #282c34b3;
+  --md-default-bg-color--lighter: #282c344d;
+  --md-default-bg-color--lightest: #282c341f;
+  --md-default-fg-color: var(--od-foreground);
+  --md-default-fg-color--light: #abb2bfcc;
+  --md-default-fg-color--lighter: #abb2bf66;
+  --md-default-fg-color--lightest: #abb2bf1f;
+  --md-primary-fg-color: var(--od-blue);
+  --md-accent-fg-color: var(--od-cyan);
+  --md-accent-fg-color--transparent: #56b6c21a;
+  --md-typeset-a-color: var(--od-blue);
+  --md-typeset-table-color: #3e4451;
+  --md-typeset-table-color--light: #2c313a;
+  --md-footer-bg-color: var(--od-background-dark);
+  --md-footer-bg-color--dark: #1d2025;
+
+  /* Search */
+  --color-foreground: 215 218 224;
+  --color-background: 33 37 43;
+  --color-background-subtle: 44 49 58;
+  --color-backdrop: 24 26 31;
+
+  /* Code */
+  --md-code-bg-color: var(--od-background-dark);
+  --md-code-bg-color--light: #21252be6;
+  --md-code-bg-color--lighter: #21252b8a;
+  --md-code-fg-color: var(--od-foreground);
+  --md-code-hl-color: var(--od-blue);
+  --md-code-hl-color--light: #61afef1a;
+  --md-code-hl-comment-color: var(--od-comment);
+  --md-code-hl-constant-color: var(--od-orange);
+  --md-code-hl-function-color: var(--od-blue);
+  --md-code-hl-generic-color: var(--od-comment);
+  --md-code-hl-keyword-color: var(--od-purple);
+  --md-code-hl-name-color: var(--od-foreground);
+  --md-code-hl-number-color: var(--od-orange);
+  --md-code-hl-operator-color: var(--od-cyan);
+  --md-code-hl-punctuation-color: var(--od-foreground);
+  --md-code-hl-special-color: var(--od-cyan);
+  --md-code-hl-string-color: var(--od-green);
+  --md-code-hl-variable-color: var(--od-red);
+}
+
+[data-md-color-scheme="slate"] :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--od-bright);
+}
+
+/* Classes, exceptions and decorators, and built-in functions and types */
+[data-md-color-scheme="slate"] .highlight :is(.nc, .ne, .nd) {
+  color: var(--od-yellow);
+}
+
+[data-md-color-scheme="slate"] .highlight .nb {
+  color: var(--od-cyan);
+}
+
+/* True, False and None */
+[data-md-color-scheme="slate"] .highlight .kc {
+  color: var(--od-orange);
+}

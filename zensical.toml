@@ -3,6 +3,7 @@ site_name = "aiomb"
 site_description = "A lightweight, asyncio-native Modbus TCP client and server for Python"
 repo_url = "https://github.com/bijlpieter/aiomodbus"
 repo_name = "bijlpieter/aiomodbus"
+extra_css = ["stylesheets/one-dark.css"]
 nav = [
   { "Home" = "index.md" },
   { "Overview" = "levels.md" },
