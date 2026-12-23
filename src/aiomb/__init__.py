@@ -7,7 +7,6 @@ from aiomb.register import Bytes, Coil, DiscreteInput, Register, String
 from aiomb.server import (
     AIOModbusDummy,
     AIOModbusServer,
-    AIOModbusSimpleServer,
     AIOModbusSpecificationServer,
 )
 from aiomb.specification import Base, Specification
@@ -17,7 +16,6 @@ __all__ = [
     "AIOModbusDummy",
     "AIOModbusProxy",
     "AIOModbusServer",
-    "AIOModbusSimpleServer",
     "AIOModbusSpecificationServer",
     "Base",
     "Bytes",

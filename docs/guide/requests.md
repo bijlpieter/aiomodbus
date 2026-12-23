@@ -5,7 +5,7 @@ This is an advanced way to use `aiomb` that gives you full control over what is 
 
 ## When to use them
 
-- You write a [server](server.md): its `handle` method receives these request objects.
+- You override `handle` of a [server](server.md#handling-request-objects), which receives these request objects.
 - You pass requests on without knowing what they mean, as the [proxy](proxy.md) does.
 - You test how a device responds to a specific request, or decode captured traffic.
 - You need a specific function code, or data in a format that the other methods do not support.

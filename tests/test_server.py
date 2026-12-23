@@ -2,7 +2,14 @@ import struct
 
 import pytest
 
-from aiomb import AIOModbusClient, AIOModbusSimpleServer
+from aiomb import (
+    AIOModbusClient,
+    AIOModbusDummy,
+    AIOModbusProxy,
+    AIOModbusServer,
+    AIOModbusSpecificationServer,
+    Specification,
+)
 from aiomb.exception import (
     IllegalDataAddressException,
     IllegalDataValueException,
@@ -10,11 +17,11 @@ from aiomb.exception import (
 )
 
 
-def client_of(server: AIOModbusSimpleServer) -> AIOModbusClient:
+def client_of(server: AIOModbusServer) -> AIOModbusClient:
     return AIOModbusClient("127.0.0.1", server.port, uid=7, timeout=5)
 
 
-class Recorder(AIOModbusSimpleServer):
+class Recorder(AIOModbusServer):
     """Implements everything, and stores how each method is called."""
 
     def __init__(self, **kwargs):
@@ -74,10 +81,8 @@ async def test_calls_the_method_of_each_request():
 
 async def test_single_writes_use_the_methods_for_multiple():
     class Server(Recorder):
-        write_single_coil_request = AIOModbusSimpleServer.write_single_coil_request
-        write_single_register_request = (
-            AIOModbusSimpleServer.write_single_register_request
-        )
+        write_single_coil_request = AIOModbusServer.write_single_coil_request
+        write_single_register_request = AIOModbusServer.write_single_register_request
 
     async with Server() as server, client_of(server) as client:
         await client.write_single_coil(5, True)
@@ -102,7 +107,7 @@ def requests(client: AIOModbusClient):
 
 
 async def test_unimplemented_error():
-    async with AIOModbusSimpleServer(port=0) as server, client_of(server) as client:
+    async with AIOModbusServer(port=0) as server, client_of(server) as client:
         for request, code in zip(
             requests(client), [1, 2, 3, 4, 5, 6, 15, 16], strict=True
         ):
@@ -112,7 +117,7 @@ async def test_unimplemented_error():
 
 
 async def test_unimplemented_zeros():
-    server = AIOModbusSimpleServer(port=0, unimplemented="zeros")
+    server = AIOModbusServer(port=0, unimplemented="zeros")
     async with server, client_of(server) as client:
         responses = [await request for request in requests(client)]
     values = [response.values for response in responses[:4]]
@@ -121,13 +126,13 @@ async def test_unimplemented_zeros():
 
 def test_unimplemented_is_checked():
     with pytest.raises(ValueError, match="zeros"):
-        AIOModbusSimpleServer(unimplemented="zero")  # pyright: ignore
+        AIOModbusServer(unimplemented="zero")  # pyright: ignore
 
 
 async def test_errors():
     error = IllegalDataValueException()
 
-    class Server(AIOModbusSimpleServer):
+    class Server(AIOModbusServer):
         async def read_coils_request(self, address, quantity, uid):
             raise error
 
@@ -146,3 +151,42 @@ async def test_errors():
         with pytest.raises(ServerDeviceFailureException):
             await client.read_u16(0)
     assert str(error) == "IllegalDataValueException (exception code 3)"
+
+
+async def test_combine_with_handle():
+    class Server(Recorder):
+        async def handle(self, request, uid):
+            if uid != 7:
+                raise IllegalDataValueException()
+            return await super().handle(request, uid)
+
+    async with Server() as server, client_of(server) as client:
+        assert await client.read_u16(4, table="input") == 5
+        with pytest.raises(IllegalDataValueException):
+            await client.read_u16(4, table="input", uid=8)
+    assert server.calls == [("read_input", 4, 1, 7)]
+
+
+async def test_override_a_method_of_the_dummy():
+    class Server(AIOModbusDummy):
+        async def read_input_registers_request(self, address, quantity, uid):
+            return b"\0\5" * quantity
+
+    async with Server(port=0) as server, client_of(server) as client:
+        assert await client.read_u16s(9, 2, table="input") == (5, 5)
+        await client.write_single_register(1, 258)
+        await client.write_single_coil(1, True)
+        assert await client.read_u16s(0, 3) == (0, 258, 0)
+        assert (await client.read_coils(0, 3)).values == [False, True, False]
+        assert server.registers == {1: 258} and server.coils == {1: True}
+
+
+def test_unimplemented_is_refused_if_it_has_no_effect():
+    class Empty(Specification):
+        pass
+
+    options: dict = {"unimplemented": "zeros"}
+    with pytest.raises(TypeError, match="unimplemented"):
+        AIOModbusProxy(AIOModbusClient("127.0.0.1"), **options)
+    with pytest.raises(TypeError, match="unimplemented"):
+        AIOModbusSpecificationServer(Empty(), **options)

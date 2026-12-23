@@ -1,16 +1,16 @@
 # Server
 
-Subclass `AIOModbusSimpleServer`, and override the methods for the requests that you want to support:
+Subclass `AIOModbusServer`, and override the methods for the requests that you want to support:
 
 ```py
 import asyncio
 import struct
 
-from aiomb import AIOModbusSimpleServer
+from aiomb import AIOModbusServer
 from aiomb.exception import IllegalDataAddressException
 
 
-class MyServer(AIOModbusSimpleServer):
+class MyServer(AIOModbusServer):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.registers = bytearray(200)  # 100 registers of 2 bytes
@@ -68,7 +68,7 @@ Methods that you do not override raise an `IllegalDataAddressException`. Use `un
 ```py
 from aiomb import AIOModbusClient
 
-async with AIOModbusSimpleServer(port=0, unimplemented="zeros") as server:
+async with AIOModbusServer(port=0, unimplemented="zeros") as server:
     async with AIOModbusClient(host="127.0.0.1", port=server.port) as client:
         print(await client.read_u16s(address=0, count=3))  #> (0, 0, 0)
 ```
@@ -99,15 +99,30 @@ async with AIOModbusDummy(port=0) as server:
 | `handle_timeout` | `10.0`        | Seconds `handle` may take                              |
 | `write_timeout`  | `10.0`        | Seconds sending the response may take                  |
 | `total_timeout`  | `20.0`        | Seconds for a whole request cycle, including waiting for it |
+| `unimplemented`  | `"error"`     | What methods do that are not overridden, or `"zeros"`  |
 
 Modbus TCP has no authentication or encryption, so only expose a server on networks you
 trust.
 
 ## Handling request objects
 
-For full control, subclass `AIOModbusServer` and override `handle`. It receives every
-[request](requests.md) as an object, with the unit ID, and returns a response. This is useful to treat all
-requests in the same way, for example to log them or to pass them on:
+All requests go through `handle`, which calls the methods above. Override it to do something for every request,
+such as checking the unit ID, and use `super().handle` to continue:
+
+```py
+from aiomb.exception import IllegalFunctionException
+from aiomb.functions import ModbusRequest, ModbusResponse
+
+
+class OneUnitServer(MyServer):
+    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
+        if uid != 1:
+            raise IllegalFunctionException()
+        return await super().handle(request, uid)
+```
+
+For full control, create the response yourself. The [requests](requests.md) are objects with an address, and a
+quantity or values:
 
 ```py
 import struct
@@ -122,7 +137,7 @@ from aiomb.functions import (
 )
 
 
-class MyServer(AIOModbusServer):
+class CustomServer(AIOModbusServer):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.registers = [0] * 100
@@ -186,7 +201,7 @@ if __name__ == "__main__":
 ```
 
 Pass the same `byteorder`, `wordorder` and `addressing` as the client uses. The other
-arguments are those of `AIOModbusServer`. Overriding `on_write` is optional. It receives the
+arguments are the timeouts of `AIOModbusServer`. It does not use the methods for each function code. Overriding `on_write` is optional. It receives the
 new values by name, such as `"phases.0.voltage"`, before they are stored. Raise a
 [Modbus exception](errors.md) to refuse them all.
 
@@ -206,10 +221,8 @@ code sets a value that does not fit its register or is outside of its limits, cl
 
 `AIOModbusDummy` stores coils and holding registers in memory, in its `coils` and
 `registers` dictionaries. Unset values read as `False` or `0`. Input registers return their
-own address, and discrete inputs are `True` for odd addresses.
-
-An `AIOModbusServer` that is not subclassed answers every request with generated data and
-stores nothing.
+own address, and discrete inputs are `True` for odd addresses. You can override its methods, for example to
+return more realistic values.
 
 ## Logging
 

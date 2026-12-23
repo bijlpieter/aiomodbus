@@ -103,7 +103,7 @@ Errors of the device are passed on unchanged. The proxy itself adds these:
 Failed requests are not repeated, as the device may have handled a write before the connection was lost.
 Whoever sent the request can decide to try again.
 
-The options are those of [`AIOModbusServer`](server.md), with a `handle_timeout` of 15 seconds and a
+The options are the timeouts of [`AIOModbusServer`](server.md), with a `handle_timeout` of 15 seconds and a
 `total_timeout` of 30 seconds. The `handle_timeout` includes waiting for other requests. Keep it longer than
 the `timeout` of your clients, so that they notice when a connection is dead. Programs often give up sooner than that, so make sure that their
 timeout is longer than that of the proxy if you want them to receive these errors.
