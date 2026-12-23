@@ -231,8 +231,8 @@ class AIOModbusClient:
     """
     A Modbus TCP client, for use as `async with AIOModbusClient(host) as client`.
 
-    Requests can run concurrently. If the connection was closed, the next request opens
-    a new one.
+    Requests can run concurrently, see `max_concurrent`. If the connection was closed,
+    the next request opens a new one.
 
     Args:
         host: Hostname or IP address of the server.
@@ -249,6 +249,9 @@ class AIOModbusClient:
             None to wait forever.
         idle_timeout: Seconds without requests after which the connection is closed. Use
             None to keep it open.
+        max_concurrent: How many requests the server gets at the same time. Others wait
+            for their turn, which does not count towards `timeout`. Use 1 for devices
+            that only support one, or None for no limit.
     """
 
     def __init__(
@@ -262,13 +265,17 @@ class AIOModbusClient:
         addressing: Addressing = "zero-based",
         timeout: float | None = 10.0,
         idle_timeout: float | None = 300.0,
+        max_concurrent: int | None = None,
     ):
         check_orders(byteorder, wordorder)
+        if max_concurrent is not None and max_concurrent < 1:
+            raise ValueError("max_concurrent must be at least 1")
         self.host = host
         self.port = port
         self.uid = uid
         self.timeout = timeout
         self.idle_timeout = idle_timeout
+        self.max_concurrent = max_concurrent
         self.byteorder: Order = byteorder
         self.wordorder: Order = wordorder
         self.coil_offset, self.di_offset, self.holding_offset, self.input_offset = (
@@ -279,6 +286,10 @@ class AIOModbusClient:
         self._connection: Connection | None = None
         # Replaced ones, that may still have requests in progress
         self._retired: set[Connection] = set()
+        self._limit: asyncio.Semaphore | None = None
+        if max_concurrent is not None:
+            self._limit = asyncio.Semaphore(max_concurrent)
+        self._times_closed = 0
 
     def is_connected(self) -> bool:
         """Whether there is an open connection to the server."""
@@ -297,6 +308,19 @@ class AIOModbusClient:
             TimeoutError: The request took longer than `timeout`.
         """
         uid = self.uid if uid is None else uid
+        if self._limit is None:
+            return await self._request(request, uid)
+        times_closed = self._times_closed
+        async with self._limit:
+            # Otherwise, a request that was still waiting would open a new connection
+            if self._times_closed != times_closed:
+                raise ConnectionError("Connection is closed")
+            return await self._request(request, uid)
+
+    async def _request[R: ModbusResponse](
+        self, request: ModbusRequest[R], uid: int
+    ) -> R:
+        """Send a request, connects first if needed."""
         conn: Connection | None = None
         received = 0
         try:
@@ -752,40 +776,45 @@ class AIOModbusClient:
         return await self.request(request, uid=uid)
 
     async def _write_sequence(
-        self, address: int, dtype: str, data: Sequence[Any], uid: int | None
+        self, address: int, dtype: str, values: Sequence[Any], uid: int | None
     ) -> WriteMultipleRegistersResponse:
         """Write values of a struct format character to holding registers."""
-        values = encode_sequence(dtype, data, self.byteorder, self.wordorder)
-        return await self.write_multiple_registers(address, values, uid=uid)
+        data = encode_sequence(dtype, values, self.byteorder, self.wordorder)
+        return await self.write_multiple_registers(address, data, uid=uid)
 
     async def write_struct(
-        self, address: int, format: str, data: Sequence[Any], *, uid: int | None = None
+        self,
+        address: int,
+        format: str,
+        values: Sequence[Any],
+        *,
+        uid: int | None = None,
     ) -> WriteMultipleRegistersResponse:
         """
         Write values of different types with one request, of at most 123 holding
         registers. See `read_struct` for the format. Bytes that are skipped with "x" are
         written as zeros.
         """
-        values = encode_struct(format, data, self.byteorder, self.wordorder)
-        return await self.write_multiple_registers(address, values, uid=uid)
+        data = encode_struct(format, values, self.byteorder, self.wordorder)
+        return await self.write_multiple_registers(address, data, uid=uid)
 
     async def write_i8s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """
         Write signed 8-bit integers to holding registers. Each register holds two, so
         there should be an even number of them.
         """
-        return await self._write_sequence(address, "b", data, uid)
+        return await self._write_sequence(address, "b", values, uid)
 
     async def write_u8s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """
         Write unsigned 8-bit integers to holding registers. Each register holds two, so
         there should be an even number of them.
         """
-        return await self._write_sequence(address, "B", data, uid)
+        return await self._write_sequence(address, "B", values, uid)
 
     async def write_i16(
         self, address: int, value: int, *, uid: int | None = None
@@ -794,10 +823,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "h", [value], uid)
 
     async def write_i16s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive signed 16-bit integers to holding registers."""
-        return await self._write_sequence(address, "h", data, uid)
+        return await self._write_sequence(address, "h", values, uid)
 
     async def write_i32(
         self, address: int, value: int, *, uid: int | None = None
@@ -806,10 +835,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "i", [value], uid)
 
     async def write_i32s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive signed 32-bit integers to holding registers."""
-        return await self._write_sequence(address, "i", data, uid)
+        return await self._write_sequence(address, "i", values, uid)
 
     async def write_i64(
         self, address: int, value: int, *, uid: int | None = None
@@ -818,10 +847,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "q", [value], uid)
 
     async def write_i64s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive signed 64-bit integers to holding registers."""
-        return await self._write_sequence(address, "q", data, uid)
+        return await self._write_sequence(address, "q", values, uid)
 
     async def write_u16(
         self, address: int, value: int, *, uid: int | None = None
@@ -830,10 +859,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "H", [value], uid)
 
     async def write_u16s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive unsigned 16-bit integers to holding registers."""
-        return await self._write_sequence(address, "H", data, uid)
+        return await self._write_sequence(address, "H", values, uid)
 
     async def write_u32(
         self, address: int, value: int, *, uid: int | None = None
@@ -842,10 +871,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "I", [value], uid)
 
     async def write_u32s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive unsigned 32-bit integers to holding registers."""
-        return await self._write_sequence(address, "I", data, uid)
+        return await self._write_sequence(address, "I", values, uid)
 
     async def write_u64(
         self, address: int, value: int, *, uid: int | None = None
@@ -854,10 +883,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "Q", [value], uid)
 
     async def write_u64s(
-        self, address: int, data: Sequence[int], *, uid: int | None = None
+        self, address: int, values: Sequence[int], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive unsigned 64-bit integers to holding registers."""
-        return await self._write_sequence(address, "Q", data, uid)
+        return await self._write_sequence(address, "Q", values, uid)
 
     async def write_f16(
         self, address: int, value: float, *, uid: int | None = None
@@ -866,10 +895,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "e", [value], uid)
 
     async def write_f16s(
-        self, address: int, data: Sequence[float], *, uid: int | None = None
+        self, address: int, values: Sequence[float], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive 16-bit floats to holding registers."""
-        return await self._write_sequence(address, "e", data, uid)
+        return await self._write_sequence(address, "e", values, uid)
 
     async def write_f32(
         self, address: int, value: float, *, uid: int | None = None
@@ -878,10 +907,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "f", [value], uid)
 
     async def write_f32s(
-        self, address: int, data: Sequence[float], *, uid: int | None = None
+        self, address: int, values: Sequence[float], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive 32-bit floats to holding registers."""
-        return await self._write_sequence(address, "f", data, uid)
+        return await self._write_sequence(address, "f", values, uid)
 
     async def write_f64(
         self, address: int, value: float, *, uid: int | None = None
@@ -890,10 +919,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "d", [value], uid)
 
     async def write_f64s(
-        self, address: int, data: Sequence[float], *, uid: int | None = None
+        self, address: int, values: Sequence[float], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive 64-bit floats to holding registers."""
-        return await self._write_sequence(address, "d", data, uid)
+        return await self._write_sequence(address, "d", values, uid)
 
     async def write_c64(
         self, address: int, value: complex, *, uid: int | None = None
@@ -902,10 +931,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "F", [value], uid)
 
     async def write_c64s(
-        self, address: int, data: Sequence[complex], *, uid: int | None = None
+        self, address: int, values: Sequence[complex], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive 64-bit complex numbers to holding registers."""
-        return await self._write_sequence(address, "F", data, uid)
+        return await self._write_sequence(address, "F", values, uid)
 
     async def write_c128(
         self, address: int, value: complex, *, uid: int | None = None
@@ -914,10 +943,10 @@ class AIOModbusClient:
         return await self._write_sequence(address, "D", [value], uid)
 
     async def write_c128s(
-        self, address: int, data: Sequence[complex], *, uid: int | None = None
+        self, address: int, values: Sequence[complex], *, uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
         """Write consecutive 128-bit complex numbers to holding registers."""
-        return await self._write_sequence(address, "D", data, uid)
+        return await self._write_sequence(address, "D", values, uid)
 
     @overload
     async def read[S: Specification](
@@ -1089,7 +1118,11 @@ class AIOModbusClient:
             await self._conn()
 
     async def close(self) -> None:
-        """Close the connection, requests in progress fail with a `ConnectionError`."""
+        """
+        Close the connection. Requests that are in progress, or that wait for their
+        turn, fail with a `ConnectionError`.
+        """
+        self._times_closed += 1
         connection, self._connection = self._connection, None
         retired, self._retired = self._retired, set()
         if connection is not None:

@@ -15,7 +15,7 @@ await client.read_bit(address=0)  # a coil
 await client.read_struct(address=30, format="2I4xf")  # different types at once
 
 await client.write_f32(address=100, value=21.5)
-await client.write_u16s(address=0, data=[1, 2, 3])
+await client.write_u16s(address=0, values=[1, 2, 3])
 await client.write_single_coil(address=0, value=True)
 ```
 
@@ -79,7 +79,7 @@ The [specification guide](guide/specifications.md) explains all options, includi
 
 ## Features
 
-- **Concurrent requests** over a single connection, which is opened again when needed.
+- **Concurrent requests** over a single connection, with an optional limit. It is opened again when needed.
 - **Any byte order, word order and address numbering**, for a whole device or a single value.
 - **Servers** that keep registers in memory, share a specification, or answer each request with your own code.
 - **A proxy** to share one or more devices, with routing by unit ID or your own rules.

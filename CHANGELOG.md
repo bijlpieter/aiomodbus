@@ -8,7 +8,7 @@ existing code.
 The first stable release. The 0.x versions were prototypes with a different API, so their changes are not listed.
 
 - **Client** with methods for each data type, such as `read_f32` and `write_u16s`, and for function codes 1 to 6, 15
-  and 16. Requests can run concurrently, and the connection is opened again when needed.
+  and 16. Requests can run concurrently, with an optional limit, and the connection is opened again when needed.
 - **Values of different types** in one request, with `read_struct` and `write_struct`.
 - **Specifications** that describe a device as a class, including nested and repeated data, limits, enums and
   missing values.

@@ -24,7 +24,7 @@ if __name__ == "__main__":
 ```
 
 Addresses, values and unit IDs are passed on unchanged. Of the options of the client, only the `host`, `port`,
-`timeout` and `idle_timeout` matter here. It connects when the first request arrives, so the proxy also starts if the
+`timeout`, `idle_timeout` and `max_concurrent` matter here. It connects when the first request arrives, so the proxy also starts if the
 device is offline, and it is closed together with the proxy.
 
 !!! warning
@@ -84,7 +84,7 @@ To log or change responses, override `handle` and call `super().handle(request, 
 
 All programs share one connection to the device. As many devices handle only one request at a time, the proxy
 sends the next one after the previous response. If your device can handle more, increase `max_concurrent`,
-which applies to each client separately.
+which applies to each client separately. If a client has a `max_concurrent` of its own, the lowest one counts.
 
 This also means that requests wait for each other. If one unit behind a gateway is offline, every request for
 it delays the others until the `timeout` of the client. Set that as low as your devices allow, such as

@@ -35,7 +35,7 @@ print(await client.read_f32(address=0, table="input"))  #> 1234.5
 print(await client.read_str(address=2, quantity=4, table="input"))  #> B-200
 
 # Several values in a row, such as the setpoints of 3 rooms
-await client.write_u16s(address=20, data=[195, 200, 210])
+await client.write_u16s(address=20, values=[195, 200, 210])
 print(await client.read_u16s(address=20, count=3))  #> (195, 200, 210)
 
 # Coils

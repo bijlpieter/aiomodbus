@@ -192,14 +192,14 @@ class RegisterMemory(_Memory[RegisterTable]):
         span = self._get_span(address, quantity)
         return self._load(span.start, quantity)
 
-    def write_bytes(self, address: int, data: bytes) -> None:
+    def write_bytes(self, address: int, values: bytes) -> None:
         """
         Write the bytes of one or more registers, `byteorder` does not apply. There
         should be 2 for each register.
         """
-        if len(data) % 2 != 0:
+        if len(values) % 2 != 0:
             raise ValueError("Should be an even number of bytes, 2 for each register")
-        self._store(self._get_span(address, len(data) // 2).start, data)
+        self._store(self._get_span(address, len(values) // 2).start, values)
 
     def read[T](self, target: Register[T] | Data[T]) -> T:
         """Read the value of a `Register`, `String` or `Bytes`."""
@@ -239,9 +239,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         data = self.read_bytes(address, count_registers(dtype, count))
         return decode(dtype, data, self.byteorder, self.wordorder)
 
-    def _write(self, address: int, dtype: str, data: Sequence[Any]) -> None:
+    def _write(self, address: int, dtype: str, values: Sequence[Any]) -> None:
         """Write values of a struct format character."""
-        encoded = encode_sequence(dtype, data, self.byteorder, self.wordorder)
+        encoded = encode_sequence(dtype, values, self.byteorder, self.wordorder)
         self.write_bytes(address, encoded)
 
     def read_struct(self, address: int, format: str) -> tuple[Any, ...]:
@@ -249,26 +249,26 @@ class RegisterMemory(_Memory[RegisterTable]):
         data = self.read_bytes(address, count_struct_registers(format))
         return decode_struct(format, data, self.byteorder, self.wordorder)
 
-    def write_struct(self, address: int, format: str, data: Sequence[Any]) -> None:
+    def write_struct(self, address: int, format: str, values: Sequence[Any]) -> None:
         """Write values of different types, bytes skipped with "x" become zeros."""
-        encoded = encode_struct(format, data, self.byteorder, self.wordorder)
+        encoded = encode_struct(format, values, self.byteorder, self.wordorder)
         self.write_bytes(address, encoded)
 
     def read_i8s(self, address: int, count: int) -> tuple[int, ...]:
         """Read `count` signed 8-bit integers, `count` should be even."""
         return self._read(address, "b", count)
 
-    def write_i8s(self, address: int, data: Sequence[int]) -> None:
+    def write_i8s(self, address: int, values: Sequence[int]) -> None:
         """Write an even number of signed 8-bit integers."""
-        self._write(address, "b", data)
+        self._write(address, "b", values)
 
     def read_u8s(self, address: int, count: int) -> tuple[int, ...]:
         """Read `count` unsigned 8-bit integers, `count` should be even."""
         return self._read(address, "B", count)
 
-    def write_u8s(self, address: int, data: Sequence[int]) -> None:
+    def write_u8s(self, address: int, values: Sequence[int]) -> None:
         """Write an even number of unsigned 8-bit integers."""
-        self._write(address, "B", data)
+        self._write(address, "B", values)
 
     def read_i16(self, address: int) -> int:
         """Read a signed 16-bit integer."""
@@ -282,9 +282,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a signed 16-bit integer."""
         self._write(address, "h", [value])
 
-    def write_i16s(self, address: int, data: Sequence[int]) -> None:
+    def write_i16s(self, address: int, values: Sequence[int]) -> None:
         """Write consecutive signed 16-bit integers."""
-        self._write(address, "h", data)
+        self._write(address, "h", values)
 
     def read_u16(self, address: int) -> int:
         """Read an unsigned 16-bit integer."""
@@ -298,9 +298,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write an unsigned 16-bit integer."""
         self._write(address, "H", [value])
 
-    def write_u16s(self, address: int, data: Sequence[int]) -> None:
+    def write_u16s(self, address: int, values: Sequence[int]) -> None:
         """Write consecutive unsigned 16-bit integers."""
-        self._write(address, "H", data)
+        self._write(address, "H", values)
 
     def read_i32(self, address: int) -> int:
         """Read a signed 32-bit integer."""
@@ -314,9 +314,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a signed 32-bit integer."""
         self._write(address, "i", [value])
 
-    def write_i32s(self, address: int, data: Sequence[int]) -> None:
+    def write_i32s(self, address: int, values: Sequence[int]) -> None:
         """Write consecutive signed 32-bit integers."""
-        self._write(address, "i", data)
+        self._write(address, "i", values)
 
     def read_u32(self, address: int) -> int:
         """Read an unsigned 32-bit integer."""
@@ -330,9 +330,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write an unsigned 32-bit integer."""
         self._write(address, "I", [value])
 
-    def write_u32s(self, address: int, data: Sequence[int]) -> None:
+    def write_u32s(self, address: int, values: Sequence[int]) -> None:
         """Write consecutive unsigned 32-bit integers."""
-        self._write(address, "I", data)
+        self._write(address, "I", values)
 
     def read_i64(self, address: int) -> int:
         """Read a signed 64-bit integer."""
@@ -346,9 +346,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a signed 64-bit integer."""
         self._write(address, "q", [value])
 
-    def write_i64s(self, address: int, data: Sequence[int]) -> None:
+    def write_i64s(self, address: int, values: Sequence[int]) -> None:
         """Write consecutive signed 64-bit integers."""
-        self._write(address, "q", data)
+        self._write(address, "q", values)
 
     def read_u64(self, address: int) -> int:
         """Read an unsigned 64-bit integer."""
@@ -362,9 +362,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write an unsigned 64-bit integer."""
         self._write(address, "Q", [value])
 
-    def write_u64s(self, address: int, data: Sequence[int]) -> None:
+    def write_u64s(self, address: int, values: Sequence[int]) -> None:
         """Write consecutive unsigned 64-bit integers."""
-        self._write(address, "Q", data)
+        self._write(address, "Q", values)
 
     def read_f16(self, address: int) -> float:
         """Read a 16-bit float."""
@@ -378,9 +378,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a 16-bit float."""
         self._write(address, "e", [value])
 
-    def write_f16s(self, address: int, data: Sequence[float]) -> None:
+    def write_f16s(self, address: int, values: Sequence[float]) -> None:
         """Write consecutive 16-bit floats."""
-        self._write(address, "e", data)
+        self._write(address, "e", values)
 
     def read_f32(self, address: int) -> float:
         """Read a 32-bit float."""
@@ -394,9 +394,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a 32-bit float."""
         self._write(address, "f", [value])
 
-    def write_f32s(self, address: int, data: Sequence[float]) -> None:
+    def write_f32s(self, address: int, values: Sequence[float]) -> None:
         """Write consecutive 32-bit floats."""
-        self._write(address, "f", data)
+        self._write(address, "f", values)
 
     def read_f64(self, address: int) -> float:
         """Read a 64-bit float."""
@@ -410,9 +410,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a 64-bit float."""
         self._write(address, "d", [value])
 
-    def write_f64s(self, address: int, data: Sequence[float]) -> None:
+    def write_f64s(self, address: int, values: Sequence[float]) -> None:
         """Write consecutive 64-bit floats."""
-        self._write(address, "d", data)
+        self._write(address, "d", values)
 
     def read_c64(self, address: int) -> complex:
         """Read a 64-bit complex number."""
@@ -426,9 +426,9 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a 64-bit complex number."""
         self._write(address, "F", [value])
 
-    def write_c64s(self, address: int, data: Sequence[complex]) -> None:
+    def write_c64s(self, address: int, values: Sequence[complex]) -> None:
         """Write consecutive 64-bit complex numbers."""
-        self._write(address, "F", data)
+        self._write(address, "F", values)
 
     def read_c128(self, address: int) -> complex:
         """Read a 128-bit complex number."""
@@ -442,6 +442,6 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write a 128-bit complex number."""
         self._write(address, "D", [value])
 
-    def write_c128s(self, address: int, data: Sequence[complex]) -> None:
+    def write_c128s(self, address: int, values: Sequence[complex]) -> None:
         """Write consecutive 128-bit complex numbers."""
-        self._write(address, "D", data)
+        self._write(address, "D", values)

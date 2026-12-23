@@ -18,6 +18,7 @@ The snippets assume that they run in an `async` function with a connected `clien
 | `addressing` | `"zero-based"` | See [addressing](#addressing)                                   |
 | `timeout`    | `10.0`         | Seconds a request may take, see [timeouts](#timeouts)           |
 | `idle_timeout` | `300.0`      | Seconds without requests after which the connection is closed   |
+| `max_concurrent` | `None`     | See [concurrent requests](#concurrent-requests)                 |
 
 All options after `port` should be passed by name. Every method that sends a request also takes a `uid`, to use
 another unit ID than the default: `await client.read_u16(0, uid=2)`.
@@ -72,7 +73,7 @@ register holds two values.
 
 ```py
 # Two u32s, 4 bytes to skip, a u16 and two f32s
-await client.write_struct(address=300, format="2I 4x H 2f", data=[1, 2, 3, 21.5, 30.0])
+await client.write_struct(address=300, format="2I 4x H 2f", values=[1, 2, 3, 21.5, 30.0])
 print(await client.read_struct(address=300, format="2I 4x H 2f"))  #> (1, 2, 3, 21.5, 30.0)
 ```
 
@@ -178,7 +179,7 @@ takes one value, and the plural one a sequence:
 
 ```py
 await client.write_u32(address=10, value=123456)
-await client.write_f32s(address=20, data=[1.5, 2.5, 3.5])
+await client.write_f32s(address=20, values=[1.5, 2.5, 3.5])
 ```
 
 These always use function code 16, also for a single register. Use `write_single_register` for devices that only
@@ -264,6 +265,20 @@ coils, registers = await asyncio.gather(
     client.read_holding_registers(address=0, quantity=4),
 )
 ```
+
+By default, they are all sent at once. Many devices support only a few requests at the same time, or just one,
+and ignore or refuse the others. Use `max_concurrent` to limit it:
+
+```py
+client = AIOModbusClient(host="127.0.0.1", port=5020, max_concurrent=1)
+```
+
+The other requests then wait for their turn, in the order in which they were made:
+
+- Your code stays the same, so you can still use `asyncio.gather`.
+- The `timeout` of a request starts when it is its turn. Waiting does not count.
+- If you close the client, requests that are still waiting fail with a `ConnectionError`.
+- The limit is for one client. If several programs use the same device, a [proxy](proxy.md) can share it.
 
 The bundled server handles the requests of each connection one at a time.
 
