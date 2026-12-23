@@ -2,6 +2,7 @@
 
 from aiomb.client import AIOModbusClient
 from aiomb.exception import ModbusException, ServerResponseError
+from aiomb.proxy import AIOModbusProxy
 from aiomb.register import Bytes, Coil, DiscreteInput, Register, String
 from aiomb.server import (
     AIOModbusDummy,
@@ -13,6 +14,7 @@ from aiomb.specification import Base, Specification
 __all__ = [
     "AIOModbusClient",
     "AIOModbusDummy",
+    "AIOModbusProxy",
     "AIOModbusServer",
     "AIOModbusSpecificationServer",
     "Base",

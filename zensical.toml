@@ -12,6 +12,7 @@ nav = [
     { "Specifications" = "guide/specifications.md" },
     { "Pydantic" = "guide/pydantic.md" },
     { "Server" = "guide/server.md" },
+    { "Proxy" = "guide/proxy.md" },
     { "Errors" = "guide/errors.md" },
   ] },
   { "API reference" = [

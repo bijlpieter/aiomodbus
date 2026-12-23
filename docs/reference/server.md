@@ -7,3 +7,5 @@ See the [server guide](../guide/server.md) for examples.
 ::: aiomb.server.AIOModbusDummy
 
 ::: aiomb.server.AIOModbusSpecificationServer
+
+::: aiomb.proxy.AIOModbusProxy

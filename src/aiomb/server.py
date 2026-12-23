@@ -52,6 +52,9 @@ class AIOModbusServer:
         write_timeout: Seconds that sending the response may take.
     """
 
+    # What clients receive if `handle` takes too long
+    _TIMEOUT_EXCEPTION: type[ModbusException] = ServerDeviceFailureException
+
     def __init__(
         self,
         host: str = "127.0.0.1",
@@ -155,7 +158,7 @@ class AIOModbusServer:
                 response = await self.handle(request, uid)
         except TimeoutError:
             logger.error("Took too long to handle request")
-            response = ServerDeviceFailureException(request.FUNCTION_CODE)
+            response = self._TIMEOUT_EXCEPTION(request.FUNCTION_CODE)
         except ModbusException as e:
             logger.debug(f"Handler returned ModbusException: {e!r}")
             response = e

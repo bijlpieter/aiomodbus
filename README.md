@@ -7,6 +7,7 @@ A lightweight, asyncio-native Modbus TCP client and server for Python.
 - **Concurrent requests** over a single connection.
 - **Configurable** byte order, word order and address offsets.
 - **Servers** by overriding a single method, or directly from a specification.
+- **A proxy** to share one or more devices, with routing by unit ID or your own rules.
 - **No dependencies** and fully type hinted.
 
 Function codes `1`, `2`, `3`, `4`, `5`, `6`, `15` and `16` are supported. Modbus RTU is not (yet)
@@ -66,6 +67,8 @@ which compares the ways to read and write values and when to use each. The guide
   describing a device, also [with Pydantic](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/pydantic.md)
 - [Server](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/server.md): your own server,
   or one to test with
+- [Proxy](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/proxy.md): passing requests on
+  to one or more devices
 - [Errors](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/errors.md): what can be raised,
   and when
 
