@@ -290,6 +290,17 @@ The other requests wait for their turn, in the order in which they were made:
 - If you close the client, requests that are still waiting fail with a `ConnectionError`.
 - The limit is for one client. If several programs use the same device, a [proxy](proxy.md) can share it.
 
+### One connection
+
+A client sends all its requests over a single connection. Modbus TCP gives each request a transaction ID, which the
+server repeats in its response. That way, the client knows which response belongs to which request, also if they arrive
+in another order.
+
+Another approach is a connection pool, which spreads the requests over several connections. `aiomb` does not do this, as
+many devices only accept a few connections, and other programs may need those too. If your device handles requests
+of different connections at the same time, but not those of a single one, you can create several clients yourself. Each
+has its own connection and its own `max_concurrent`.
+
 ### If the server handles one request at a time
 
 A higher `max_concurrent` also helps with servers that accept several requests, but handle them one by one, such as the
