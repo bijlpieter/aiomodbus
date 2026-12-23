@@ -226,8 +226,12 @@ async def test_server_specification():
             assert server.values.phases[1].enabled is True
 
             # Part of a value, and an address that is not described
-            assert (await client.write_register(50, 1)).exception_code == 2
-            assert (await client.read_holding_registers(60)).exception_code == 2
+            for response in (
+                await client.write_register(50, 1),
+                await client.read_holding_registers(60),
+            ):
+                # Not in the type hints of every version of pymodbus
+                assert getattr(response, "exception_code") == 2
         finally:
             client.close()
 
