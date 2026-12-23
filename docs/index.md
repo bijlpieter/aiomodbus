@@ -141,8 +141,21 @@ print(request.to_bytes().hex(" "))  #> 03 00 00 00 02
 response = await client.request(request)
 ```
 
-Your own server or proxy can handle these same objects. See
-[requests and responses](guide/requests.md).
+The client and the server are built on the same request and response classes, which makes it easy to let them work
+together. What a server receives, a client can send, and the response goes back the same way:
+
+```py
+from aiomb import AIOModbusServer
+from aiomb.functions import ModbusRequest, ModbusResponse
+
+
+class ForwardingServer(AIOModbusServer):
+    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
+        print(f"Unit {uid}: {request}")
+        return await client.request(request, uid=uid)
+```
+
+See [requests and responses](guide/requests.md) for the details.
 
 ## Where to go next
 
