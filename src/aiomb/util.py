@@ -51,11 +51,8 @@ def pack_bits(values: list[bool]) -> bytes:
     return bytes(result)
 
 
-def unpack_bits(data: bytes, quantity: int | None = None) -> list[bool]:
+def unpack_bits(data: bytes, quantity: int) -> list[bool]:
     """The reverse of `pack_bits`, `quantity` leaves out unused bits at the end."""
-    if quantity is None:
-        quantity = len(data) * 8
-
     values = [False] * quantity
     for i in range(quantity):
         byte_index, bit_index = divmod(i, 8)

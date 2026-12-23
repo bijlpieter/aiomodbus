@@ -90,3 +90,53 @@ async def test_invalid_quantities_are_not_sent():
         await client.write_u16s(0, [0] * 124)
     with pytest.raises(IllegalDataValueException, match="should be 1 to 1968"):
         await client.write_multiple_coils(0, [])
+
+
+async def test_reconnect():
+    async with AIOModbusDummy(port=0) as server:
+        client = AIOModbusClient(HOST, server.port)
+        await client.reconnect()  # Also works without a connection
+        assert await client.read_u16(5, table="input") == 5
+        first = client._connection
+        await client.reconnect()
+        assert first is not None and first.is_closing()
+        assert client.is_connected() and client._connection is not first
+        assert await client.read_u16(5, table="input") == 5
+        await client.close()
+
+
+async def test_serve_forever():
+    server = AIOModbusDummy(port=0)
+    async with asyncio.timeout(10):
+        task = asyncio.create_task(server.serve_forever())
+        while server.port == 0:
+            await asyncio.sleep(0.01)
+        port = server.port
+        async with AIOModbusClient(HOST, port) as client:
+            assert await client.read_u16(5, table="input") == 5
+            assert not task.done()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        with pytest.raises(OSError):
+            await asyncio.open_connection(HOST, port)
+
+
+@pytest.mark.parametrize("byteorder", ["<", ">"])
+async def test_write_single_register(byteorder):
+    async with (
+        AIOModbusDummy(port=0, byteorder=byteorder) as server,
+        AIOModbusClient(HOST, server.port, byteorder=byteorder) as client,
+    ):
+        await client.write_single_register(0, 1.5)
+        assert server.holding.read_f16(0) == 1.5
+        await client.write_single_register(0, -2)
+        assert server.holding.read_i16(0) == -2
+        await client.write_single_register(0, 0xFFFF)
+        assert server.holding.read_u16(0) == 0xFFFF
+        await client.write_single_register(0, b"ab")
+        assert server.holding.read_bytes(0) == b"ab"
+        for value in (-0x8001, 0x10000):
+            with pytest.raises(ValueError, match="between -32768 and 65535"):
+                await client.write_single_register(0, value)
+        assert server.holding.read_bytes(0) == b"ab"

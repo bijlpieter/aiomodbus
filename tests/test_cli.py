@@ -230,6 +230,28 @@ def test_format_float():
     assert format_float(65504.0, ">e") == "65504.0"
 
 
+async def test_serve_command(caplog, capsys):
+    caplog.set_level("INFO", logger="aiomb.cli")
+    args = make_parser().parse_args(["serve", "--port=0"])
+    task = asyncio.create_task(args.run(args))
+    try:
+        async with asyncio.timeout(10):
+            while not (line := capsys.readouterr().out):
+                await asyncio.sleep(0.01)
+            assert line.startswith("Serving on 127.0.0.1:")
+            port = int(line.split(":")[-1].split(",")[0])
+            async with AIOModbusClient("127.0.0.1", port) as client:
+                assert await client.read_u16(7, table="input") == 7
+                await client.write_u16s(3, 8)
+                assert await client.read_u16(3) == 8
+        assert "read input (4)      7            7" in caplog.text
+        assert "write holding (16)  3            8" in caplog.text
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
 async def test_proxy_command(server, caplog, capsys):
     caplog.set_level("INFO", logger="aiomb.cli")
     server.registers[0] = 7
