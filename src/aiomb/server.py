@@ -27,9 +27,16 @@ from aiomb.functions import (
     WriteSingleRegister,
 )
 from aiomb.mbap import MBAPHeader
-from aiomb.register import Bit, BitTable, RegisterTable, Table
+from aiomb.register import (
+    Bit,
+    BitTable,
+    RegisterTable,
+    Table,
+    decode_values,
+    encode_values,
+)
 from aiomb.specification import Field, Specification, _set_value
-from aiomb.util import Addressing, Order, decode, encode, get_offsets
+from aiomb.util import Addressing, Order, get_offsets
 
 logger = logging.getLogger(__name__)
 
@@ -551,7 +558,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
     def _encode(self, item: Field) -> bytes:
         assert not isinstance(item.location, Bit)
         raw = item.to_raw(self.values)
-        return encode(item.location.fmt, [raw], self.byteorder, self.wordorder)
+        return encode_values(item.location, [raw], self.byteorder, self.wordorder)
 
     def _get_addresses(self, table: Table, addresses: range) -> range:
         """Convert the addresses of a request to those of the specification."""
@@ -614,8 +621,8 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
                 raise IllegalDataAddressException(
                     fc, f"Only part of the registers of {item.name} are written"
                 )
-            raw = decode(
-                item.location.fmt,
+            raw = decode_values(
+                item.location,
                 data[item.start - start : item.end - start],
                 self.byteorder,
                 self.wordorder,

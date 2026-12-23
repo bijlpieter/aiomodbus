@@ -33,6 +33,7 @@ await client.read_block(VOLTAGE, count=3)  # (230.56, 231.02, 229.87)
 | `min`, `max`, `allowed` | `None` | See [limits](#limits-and-missing-values)                |
 | `nan`     | `None`       | See [missing values](#limits-and-missing-values)                   |
 | `enum`    | `None`       | See [enums](#enums)                                                |
+| `byteorder`, `wordorder` | `None` | See [byte and word order](#byte-and-word-order)        |
 
 In short, `value = raw / gain + offset`, and the reverse when writing. If the manual lists a
 scale of `0.01`, use `gain=100`.
@@ -42,6 +43,22 @@ scale of `0.01`, use `gain=100`.
 - `i8` and `u8` need an even number of values, since each register holds two. Use
   `read_block`, and write a sequence.
 - Writes always use function code 16.
+
+## Byte and word order
+
+A `Register` uses the [byte and word order](client.md#byte-and-word-order) of the client. Some devices do not
+use the same order for all values, so you can also set them for a single one:
+
+```py
+ENERGY = Register(address=120, dtype="u32", wordorder="<")
+
+await client.write(ENERGY, 0xAABBCCDD)
+print((await client.read_bytes(120, quantity=2)).hex(" "))  #> cc dd aa bb
+print(await client.read(ENERGY) == 0xAABBCCDD)  #> True
+```
+
+If all values of a device use the same order, set it on its
+[specification](specifications.md#byte-and-word-order) instead.
 
 ## Limits and missing values
 

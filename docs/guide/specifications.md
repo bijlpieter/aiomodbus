@@ -57,6 +57,29 @@ except ValueError as exc:
 Writing checks the values for you, and sends nothing if any is invalid. Call `validate()` to
 check them at another moment, such as after reading.
 
+## Byte and word order
+
+By default, values use the [byte and word order](client.md#byte-and-word-order) of the client. Set them on the
+class if they belong to the device, so that it works with any client:
+
+```py
+class EnergyMeter(Specification, wordorder="<"):
+    power: Annotated[float, Register(address=300, dtype="f32")]
+    energy: float
+    # This one is stored differently
+    counter: Annotated[int, Register(address=304, dtype="u32", wordorder=">")]
+
+
+energy_meter = await client.read(EnergyMeter)  # still a single request
+```
+
+The most specific one applies: that of the `Register`, then of the class, and then of the client.
+`byteorder` and `wordorder` are separate, so you can set only one of them.
+
+- Fields without an annotation copy the order of the `Register` before them, like its other settings.
+- A [nested](#nesting) specification keeps its own order. If it has none, that of the class around it applies.
+- A subclass has the order of its parent, unless it sets another.
+
 ## Text and bytes
 
 Annotate a `str` with a [`String`](registers.md#text-and-bytes), and `bytes` with `Bytes`. Fields that

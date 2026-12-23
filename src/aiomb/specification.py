@@ -18,7 +18,17 @@ from typing import (
     get_type_hints,
 )
 
-from aiomb.register import Bit, Data, Location, Register, Table
+from aiomb.register import (
+    Bit,
+    Data,
+    Location,
+    Register,
+    Table,
+    check_orders,
+    decode_values,
+    encode_values,
+)
+from aiomb.util import Order
 
 # The most registers and bits that fit in a write request. Reads allow slightly more
 # (125 and 2000), but using one limit groups values the same way for both.
@@ -185,19 +195,23 @@ class Block:
         """The number of addresses."""
         return self.fields[-1].addresses.stop - self.address
 
-    @property
-    def fmt(self) -> str:
-        """
-        The struct format of registers, with padding for bytes that are not part of any
-        field.
-        """
-        fmt = ""
-        position = self.address * 2
+    def encode(self, raw: Sequence[Any], byteorder: Order, wordorder: Order) -> bytes:
+        """Convert the stored values of all fields to the bytes of the registers."""
+        data = b""
+        for item, value in zip(self.fields, raw, strict=True):
+            assert not isinstance(item.location, Bit)
+            data += encode_values(item.location, [value], byteorder, wordorder)
+        return data
+
+    def decode(self, data: bytes, byteorder: Order, wordorder: Order) -> list[Any]:
+        """Get the stored values of all fields, skips bytes that are not part of any."""
+        start = self.address * 2
+        raw: list[Any] = []
         for item in self.fields:
             assert not isinstance(item.location, Bit)
-            fmt += "x" * (item.start - position) + item.location.fmt
-            position = item.end
-        return fmt + "x" * (position % 2)
+            part = data[item.start - start : item.end - start]
+            raw += decode_values(item.location, part, byteorder, wordorder)
+        return raw
 
     def select_bits(self, values: Sequence[bool]) -> list[bool]:
         """The bits that are part of a field, from all those in the block."""
@@ -364,6 +378,22 @@ def _move[L: Location](location: L, offset: int) -> L:
     return replace(location, address=location.address + offset)
 
 
+def _set_orders(item: Field, byteorder: Order | None, wordorder: Order | None) -> Field:
+    """
+    Apply the orders of a specification to a field, unless it already has its own. That
+    can also be from a nested specification, as those are created first.
+    """
+    register = item.location
+    if not isinstance(register, Register) or (byteorder, wordorder) == (None, None):
+        return item
+    register = replace(
+        register,
+        byteorder=register.byteorder or byteorder,
+        wordorder=register.wordorder or wordorder,
+    )
+    return replace(item, location=register)
+
+
 def _build_layout(
     cls: type[Any],
 ) -> tuple[list[Field], dict[str, Nested]]:
@@ -486,16 +516,33 @@ class Specification:
 
     Values that are at most `max_gap` addresses apart are read with a single request, so
     `class Meter(Specification, max_gap=10)` skips over gaps of up to 10 addresses.
+
+    Set `byteorder` or `wordorder` in the same way to use another order than the client.
+    A `Register` or nested specification with an order of its own keeps that.
     """
 
     __layout__: ClassVar[list[Field]] = []
     __nested__: ClassVar[dict[str, Nested]] = {}
     __max_gap__: ClassVar[int] = 0
+    __byteorder__: ClassVar[Order | None] = None
+    __wordorder__: ClassVar[Order | None] = None
 
-    def __init_subclass__(cls, max_gap: int | None = None, **kwargs: Any) -> None:
+    def __init_subclass__(
+        cls,
+        max_gap: int | None = None,
+        byteorder: Order | None = None,
+        wordorder: Order | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init_subclass__(**kwargs)
         dataclass(kw_only=True)(cls)
-        cls.__layout__, cls.__nested__ = _build_layout(cls)
+        check_orders(byteorder, wordorder)
+        cls.__byteorder__ = byteorder or cls.__byteorder__
+        cls.__wordorder__ = wordorder or cls.__wordorder__
+        layout, cls.__nested__ = _build_layout(cls)
+        cls.__layout__ = [
+            _set_orders(item, cls.__byteorder__, cls.__wordorder__) for item in layout
+        ]
         if max_gap is not None:
             if max_gap < 0:
                 raise ValueError("max_gap must not be negative")
@@ -622,7 +669,10 @@ class Specification:
                     "Input registers and discrete inputs are read-only, use `only` to"
                     " select other fields"
                 )
-            if not block.is_bits and "x" in block.fmt:
+            # There are no gaps, so only the start and the end can be half a register
+            if not block.is_bits and (
+                block.fields[0].start % 2 != 0 or block.fields[-1].end % 2 != 0
+            ):
                 raise ValueError(
                     "8-bit values that share a register should be written together"
                 )

@@ -160,6 +160,9 @@ Note that `wordorder="<"` swaps the words *relative to* `byteorder`.
 client = AIOModbusClient(host="127.0.0.1", port=5020, wordorder="<")
 ```
 
+A [`Register`](registers.md#byte-and-word-order) or [specification](specifications.md#byte-and-word-order) can have
+its own order, for devices that do not use the same one for all values.
+
 ### Where it applies
 
 The order only applies if `aiomb` converts the value for you. Methods that work with raw bytes send and return

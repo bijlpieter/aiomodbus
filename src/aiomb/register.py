@@ -3,10 +3,12 @@
 import codecs
 import math
 import struct
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
+
+from aiomb.util import Order, decode, encode
 
 type RealDType = Literal[
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f16", "f32", "f64"
@@ -35,6 +37,13 @@ _FORMATS = _INTEGER_FORMATS | {
 }
 
 
+def check_orders(byteorder: Order | None, wordorder: Order | None) -> None:
+    """Raises a `ValueError` if an order is not valid."""
+    for name, order in (("byteorder", byteorder), ("wordorder", wordorder)):
+        if order not in ("<", ">", None):
+            raise ValueError(f'The {name} should be "<" or ">": {order!r}')
+
+
 @dataclass(frozen=True, kw_only=True)
 class Register[T]:
     """
@@ -54,6 +63,9 @@ class Register[T]:
             before scaling, such as 0xFFFF. Use `math.nan` for the NaN of float dtypes.
         enum: Convert values to members of this enum, which should have integer values.
             Unknown values are read as an integer, but cannot be written.
+        byteorder: Order of the bytes, instead of that of the specification or client.
+        wordorder: Order of the registers, relative to `byteorder`. Also instead of that
+            of the specification or client.
     """
 
     # The size of an address, in bytes
@@ -69,6 +81,8 @@ class Register[T]:
     allowed: Collection[T] | None = None
     nan: float | None = None
     enum: type[Enum] | None = None
+    byteorder: Order | None = None
+    wordorder: Order | None = None
 
     if TYPE_CHECKING:
         # Lets type checkers derive the type of the value from the arguments
@@ -85,6 +99,8 @@ class Register[T]:
             max: float | None = None,
             allowed: Collection[float] | None = None,
             nan: None = None,
+            byteorder: Order | None = None,
+            wordorder: Order | None = None,
         ) -> None: ...
         @overload
         def __init__(
@@ -99,6 +115,8 @@ class Register[T]:
             max: float | None = None,
             allowed: Collection[float] | None = None,
             nan: float,
+            byteorder: Order | None = None,
+            wordorder: Order | None = None,
         ) -> None: ...
         @overload
         def __init__(
@@ -110,6 +128,8 @@ class Register[T]:
             offset: float = 0,
             table: RegisterTable = "holding",
             allowed: Collection[complex] | None = None,
+            byteorder: Order | None = None,
+            wordorder: Order | None = None,
         ) -> None: ...
         @overload
         def __init__[E: Enum](
@@ -121,6 +141,8 @@ class Register[T]:
             allowed: Collection[E] | None = None,
             nan: None = None,
             enum: type[E],
+            byteorder: Order | None = None,
+            wordorder: Order | None = None,
         ) -> None: ...
         @overload
         def __init__[E: Enum](
@@ -132,6 +154,8 @@ class Register[T]:
             allowed: Collection[E] | None = None,
             nan: float,
             enum: type[E],
+            byteorder: Order | None = None,
+            wordorder: Order | None = None,
         ) -> None: ...
         def __init__(self, **kwargs: Any) -> None: ...
 
@@ -142,6 +166,7 @@ class Register[T]:
             raise ValueError(f"Unknown table: {self.table!r}")
         if self.gain == 0:
             raise ValueError("Gain must not be 0")
+        check_orders(self.byteorder, self.wordorder)
 
         if self.is_complex and (self.min, self.max, self.nan) != (None, None, None):
             raise ValueError("Complex dtypes do not support min, max and nan")
@@ -457,3 +482,33 @@ class DiscreteInput(Bit):
 
 
 type Location = Register[Any] | Data[Any] | Bit
+
+
+def encode_values(
+    target: Register[Any] | Data[Any],
+    raw: Sequence[Any],
+    byteorder: Order,
+    wordorder: Order,
+) -> bytes:
+    """
+    Convert consecutive stored values to bytes. The orders are those of the client or
+    server, which the register can override.
+    """
+    if isinstance(target, Register):
+        byteorder = target.byteorder or byteorder
+        wordorder = target.wordorder or wordorder
+    return encode(target.fmt * len(raw), raw, byteorder, wordorder)
+
+
+def decode_values(
+    target: Register[Any] | Data[Any],
+    data: bytes,
+    byteorder: Order,
+    wordorder: Order,
+) -> tuple[Any, ...]:
+    """The reverse of `encode_values`."""
+    if isinstance(target, Register):
+        byteorder = target.byteorder or byteorder
+        wordorder = target.wordorder or wordorder
+    count = len(data) // target.size
+    return decode(target.fmt * count, data, byteorder, wordorder)

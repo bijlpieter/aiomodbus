@@ -8,7 +8,8 @@ A lightweight, asyncio-native Modbus TCP client and server for Python.
   device stores `23056`.
 - **Device specifications**: describe a register map as a class, and read it in one call.
 - **Concurrent requests** over a single connection, matched by transaction ID.
-- **Configurable** byte order, word order and address offsets, set once on the client.
+- **Configurable** byte order, word order and address offsets, set once on the client. Orders can also be set
+  for a device or a single value.
 - **Servers** by overriding a method for each type of request, or directly from a specification.
 - **No dependencies** and fully type hinted.
 

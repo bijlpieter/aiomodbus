@@ -31,7 +31,15 @@ from aiomb.functions import (
     WriteSingleRegisterResponse,
 )
 from aiomb.mbap import MBAPHeader
-from aiomb.register import Bit, BitTable, Data, Register, RegisterTable
+from aiomb.register import (
+    Bit,
+    BitTable,
+    Data,
+    Register,
+    RegisterTable,
+    decode_values,
+    encode_values,
+)
 from aiomb.specification import Base, Specification, get_base_offsets
 from aiomb.util import Addressing, decode, encode, get_offsets
 
@@ -211,7 +219,8 @@ class AIOModbusClient:
         uid: Default unit ID, every method that sends a request can override it.
         byteorder: Order of the bytes within values, big-endian (">") by default.
         wordorder: Order of the registers within values that take up several, relative
-            to `byteorder`. Use "<" for devices that swap words.
+            to `byteorder`. Use "<" for devices that swap words. A specification or
+            `Register` can override both.
         addressing: How addresses are numbered, as the name of a convention or as the
             offsets of coils, discrete inputs, holding registers and input registers.
             These are subtracted from every address.
@@ -817,7 +826,8 @@ class AIOModbusClient:
                 data = await self._read_registers(
                     block.table, register_offset + block.address, block.quantity, uid
                 )
-                values |= block.from_raw(self._unpack(block.fmt, data))
+                raw = block.decode(data, self.byteorder, self.wordorder)
+                values |= block.from_raw(raw)
         return target._from_values(values)
 
     @overload
@@ -844,7 +854,7 @@ class AIOModbusClient:
         else:
             quantity = target.quantity(count)
         data = await self._read_registers(target.table, target.address, quantity, uid)
-        raw = self._unpack(target.fmt * count, data)
+        raw = decode_values(target, data, self.byteorder, self.wordorder)
         return tuple(target.from_raw(value) for value in raw)
 
     @overload
@@ -901,7 +911,7 @@ class AIOModbusClient:
             return await self.write_multiple_coils(target.address, raw, uid=uid)
         if isinstance(target, Register):
             target.quantity(len(values))  # Raises if the values do not fill registers
-        data = self._pack(target.fmt * len(raw), raw)
+        data = encode_values(target, raw, self.byteorder, self.wordorder)
         return await self.write_multiple_registers(target.address, data, uid=uid)
 
     async def _write_specification(
@@ -917,8 +927,10 @@ class AIOModbusClient:
         # Convert everything first, so that nothing is written if a value is invalid
         data: list[Any] = []
         for block in blocks:
-            raw = block.to_raw(specification)
-            data.append(raw if block.is_bits else self._pack(block.fmt, raw))
+            raw: Any = block.to_raw(specification)
+            if not block.is_bits:
+                raw = block.encode(raw, self.byteorder, self.wordorder)
+            data.append(raw)
 
         for block, values in zip(blocks, data, strict=True):
             if block.is_bits:
