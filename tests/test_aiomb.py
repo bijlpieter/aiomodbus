@@ -186,7 +186,7 @@ def test_modbus_exception_to_bytes_and_from_bytes():
     assert exc.to_bytes() == b"\x83\x01"
     assert ModbusException.from_bytes(b"\x83\x01").fc() == 3
 
-    with pytest.raises(ValueError, match="Not an exception response"):
+    with pytest.raises(ServerResponseError, match="Not an exception response"):
         ModbusException.from_bytes(b"\x01\x00")
 
 
@@ -199,7 +199,7 @@ def test_mbap_header_round_trip_and_validation():
     assert MBAPHeader.from_bytes(encoded).length == 9
     assert MBAPHeader.from_bytes(encoded).unit_id == 3
 
-    with pytest.raises(ValueError, match="Invalid protocol ID"):
+    with pytest.raises(ServerResponseError, match="invalid protocol ID"):
         MBAPHeader.from_bytes(b"\x00\x01\x00\x01\x00\x05\x01")
 
 

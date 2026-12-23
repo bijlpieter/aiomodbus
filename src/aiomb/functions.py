@@ -1,3 +1,10 @@
+"""
+The requests and responses of each function code.
+
+A PDU (protocol data unit) is a function code followed by its data. It does not
+include the header that Modbus TCP puts in front, see `aiomb.mbap`.
+"""
+
 import struct
 from typing import Literal, Self
 
@@ -12,25 +19,36 @@ from aiomb.util import Decoder, PrettyRepr, pack_bits, subclasses, unpack_bits
 
 
 class ModbusResponse(PrettyRepr):
+    """Base class of all responses."""
+
     FUNCTION_CODE: int = 0
 
     def fc(self) -> int:
+        """The function code."""
         return self.FUNCTION_CODE
 
     @classmethod
     def decode_response(cls, data: bytes) -> Self:
+        """Decode a response PDU without its function code."""
         raise NotImplementedError
 
     def to_bytes(self) -> bytes:
+        """Encode as a PDU."""
         raise NotImplementedError
 
 
 class ReadBitsResponse(ModbusResponse):
+    """Base class of responses with coils or discrete inputs, as a list in `values`."""
+
     def __init__(self, values: list[bool]) -> None:
         self.values = values
 
     @classmethod
     def decode_response(cls, data: bytes, quantity: int = 1) -> Self:
+        """
+        Decode a response PDU without its function code. The `quantity` is needed as
+        bits are sent in whole bytes, so there can be unused bits at the end.
+        """
         if not data:
             raise ServerResponseError(
                 "Server sent invalid response data, no bytes received"
@@ -57,14 +75,23 @@ class ReadBitsResponse(ModbusResponse):
 
 
 class ReadCoilsResponse(ReadBitsResponse):
+    """The response to `ReadCoils`."""
+
     FUNCTION_CODE = 1
 
 
 class ReadDiscreteInputsResponse(ReadBitsResponse):
+    """The response to `ReadDiscreteInputs`."""
+
     FUNCTION_CODE = 2
 
 
 class ReadRegistersResponse(ModbusResponse):
+    """
+    Base class of responses with registers. The raw bytes are in `values`, use `decode`
+    to convert them.
+    """
+
     def __init__(self, values: bytes) -> None:
         self.values = values
         self.byteorder: Literal["<", ">"] = ">"
@@ -72,6 +99,10 @@ class ReadRegistersResponse(ModbusResponse):
 
     @property
     def decode(self) -> Decoder:
+        """
+        Converts the registers to other types, using the byte and word order of the
+        client.
+        """
         return Decoder(self.values, byteorder=self.byteorder, wordorder=self.wordorder)
 
     @classmethod
@@ -99,14 +130,20 @@ class ReadRegistersResponse(ModbusResponse):
 
 
 class ReadHoldingRegistersResponse(ReadRegistersResponse):
+    """The response to `ReadHoldingRegisters`."""
+
     FUNCTION_CODE = 3
 
 
 class ReadInputRegistersResponse(ReadRegistersResponse):
+    """The response to `ReadInputRegisters`."""
+
     FUNCTION_CODE = 4
 
 
 class WriteSingleResponse(ModbusResponse):
+    """Base class of responses that confirm a write of one value."""
+
     def __init__(self, address: int, value: int) -> None:
         self.address = address
         self.value = value
@@ -130,6 +167,8 @@ class WriteSingleResponse(ModbusResponse):
 
 
 class WriteMultipleResponse(ModbusResponse):
+    """Base class of responses that confirm a write of several values."""
+
     def __init__(self, address: int, quantity: int) -> None:
         self.address = address
         self.quantity = quantity
@@ -153,33 +192,50 @@ class WriteMultipleResponse(ModbusResponse):
 
 
 class WriteSingleCoilResponse(WriteSingleResponse):
+    """The response to `WriteSingleCoil`."""
+
     FUNCTION_CODE = 5
 
 
 class WriteSingleRegisterResponse(WriteSingleResponse):
+    """The response to `WriteSingleRegister`."""
+
     FUNCTION_CODE = 6
 
 
 class WriteMultipleCoilsResponse(WriteMultipleResponse):
+    """The response to `WriteMultipleCoils`."""
+
     FUNCTION_CODE = 15
 
 
 class WriteMultipleRegistersResponse(WriteMultipleResponse):
+    """The response to `WriteMultipleRegisters`."""
+
     FUNCTION_CODE = 16
 
 
 class ModbusRequest[R: ModbusResponse](PrettyRepr):
+    """Base class of all requests, `R` is the type of the response."""
+
     FUNCTION_CODE: int = 0
     RESPONSE: type[R]
 
     def decode_response(self, data: bytes) -> R:
+        """
+        Decode the response PDU to this request, and check that it matches.
+
+        Raises:
+            ModbusException: The response is an error.
+            ServerResponseError: The response is invalid or does not match the request.
+        """
         if len(data) == 0:
             raise ServerResponseError(
                 "Server sent invalid response data, no bytes received"
             )
         fc = data[0]
         if fc & ~0x80 != self.FUNCTION_CODE:
-            raise ValueError(
+            raise ServerResponseError(
                 f"Function code mismatch: {fc} (received)"
                 f" != {self.FUNCTION_CODE} (expected)"
             )
@@ -188,20 +244,28 @@ class ModbusRequest[R: ModbusResponse](PrettyRepr):
         return self._decode_response(data[1:])
 
     def _decode_response(self, data: bytes) -> R:
+        """Decode a response PDU without its function code."""
         return self.RESPONSE.decode_response(data)
 
     def dummy_response(self) -> R:
+        """Create a valid response with generated data."""
         raise NotImplementedError
 
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
+        """Decode a request PDU without its function code."""
         raise NotImplementedError
 
     def to_bytes(self) -> bytes:
+        """Encode as a PDU."""
         raise NotImplementedError
 
     @staticmethod
     def parse_request(data: bytes) -> ModbusRequest:
+        """
+        Decode a request PDU to the class that belongs to its function code. Raises a
+        `ModbusException` to return to the client if the request is invalid.
+        """
         if len(data) == 0:
             raise IllegalFunctionException(
                 0, "Client sent invalid request data, no bytes received"
@@ -214,6 +278,8 @@ class ModbusRequest[R: ModbusResponse](PrettyRepr):
 
 
 class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R]):
+    """Base class of requests that read a number of addresses."""
+
     MAX_QUANTITY: int
 
     def __init__(self, address: int, quantity: int) -> None:
@@ -225,15 +291,16 @@ class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R])
             raise IllegalDataAddressException(
                 self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
-        if address + quantity > 0xFFFF:
+        if address + quantity > 0x10000:
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "address + quantity > 0xFFFF"
+                self.FUNCTION_CODE, "address + quantity > 0x10000"
             )
 
         self.address = address
         self.quantity = quantity
 
     def range(self) -> range:
+        """The addresses to read."""
         return range(self.address, self.address + self.quantity)
 
     @classmethod
@@ -251,6 +318,8 @@ class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R])
 
 
 class ReadBits[R: ReadBitsResponse](ReadRequest[R]):
+    """Base class of requests that read coils or discrete inputs."""
+
     MAX_QUANTITY = 2000
 
     def _decode_response(self, data: bytes) -> R:
@@ -269,6 +338,7 @@ class ReadBits[R: ReadBitsResponse](ReadRequest[R]):
         return self.make_response(values=[bool(i % 2) for i in self.range()])
 
     def make_response(self, values: list[bool]) -> R:
+        """Create the response, with one value for each requested address."""
         if len(values) != self.quantity:
             raise ValueError(
                 f"Values length does not match request quantity "
@@ -278,6 +348,8 @@ class ReadBits[R: ReadBitsResponse](ReadRequest[R]):
 
 
 class ReadRegisters[R: ReadRegistersResponse](ReadRequest[R]):
+    """Base class of requests that read registers."""
+
     MAX_QUANTITY = 125
 
     def decode_response(self, data: bytes) -> R:
@@ -296,6 +368,10 @@ class ReadRegisters[R: ReadRegistersResponse](ReadRequest[R]):
         )
 
     def make_response(self, values: bytes) -> R:
+        """
+        Create the response, with 2 bytes for each requested register. These are sent as
+        is, and are normally big-endian.
+        """
         expected = self.quantity * 2
         if len(values) != expected:
             raise ValueError(
@@ -306,27 +382,38 @@ class ReadRegisters[R: ReadRegistersResponse](ReadRequest[R]):
 
 
 class ReadCoils(ReadBits[ReadCoilsResponse]):
+    """Reads 1 to 2000 coils (function code 1)."""
+
     FUNCTION_CODE = 1
     RESPONSE = ReadCoilsResponse
 
 
 class ReadDiscreteInputs(ReadBits[ReadDiscreteInputsResponse]):
+    """Reads 1 to 2000 discrete inputs (function code 2)."""
+
     FUNCTION_CODE = 2
     RESPONSE = ReadDiscreteInputsResponse
 
 
 class ReadHoldingRegisters(ReadRegisters[ReadHoldingRegistersResponse]):
+    """Reads 1 to 125 holding registers (function code 3)."""
+
     FUNCTION_CODE = 3
     RESPONSE = ReadHoldingRegistersResponse
 
 
 class ReadInputRegisters(ReadRegisters[ReadInputRegistersResponse]):
+    """Reads 1 to 125 input registers (function code 4)."""
+
     FUNCTION_CODE = 4
     RESPONSE = ReadInputRegistersResponse
 
 
 class WriteRequest[R: ModbusResponse](ModbusRequest[R]):
+    """Base class of requests that write values."""
+
     def expected_response(self) -> R:
+        """Create the response that confirms this request."""
         raise NotImplementedError
 
     def dummy_response(self) -> R:
@@ -342,6 +429,8 @@ class WriteRequest[R: ModbusResponse](ModbusRequest[R]):
 
 
 class WriteSingleCoil(WriteRequest[WriteSingleCoilResponse]):
+    """Writes one coil (function code 5)."""
+
     FUNCTION_CODE = 5
     RESPONSE = WriteSingleCoilResponse
     SET_COIL_VALUE = 0xFF00
@@ -374,6 +463,8 @@ class WriteSingleCoil(WriteRequest[WriteSingleCoilResponse]):
 
 
 class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
+    """Writes one holding register, `value` is 2 bytes (function code 6)."""
+
     FUNCTION_CODE = 6
     RESPONSE = WriteSingleRegisterResponse
 
@@ -388,6 +479,7 @@ class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
         self.value = value
 
     def to_int(self) -> int:
+        """The value as an unsigned big-endian integer."""
         return self.value[0] << 8 | self.value[1]
 
     def expected_response(self) -> WriteSingleRegisterResponse:
@@ -405,6 +497,8 @@ class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
 
 
 class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
+    """Writes 1 to 1968 coils (function code 15)."""
+
     FUNCTION_CODE = 15
     RESPONSE = WriteMultipleCoilsResponse
 
@@ -418,18 +512,20 @@ class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
             raise IllegalDataAddressException(
                 self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
-        if address + quantity > 0xFFFF:
+        if address + quantity > 0x10000:
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "address + quantity > 0xFFFF"
+                self.FUNCTION_CODE, "address + quantity > 0x10000"
             )
 
         self.address = address
         self.values = values
 
     def range(self) -> range:
+        """The addresses to write."""
         return range(self.address, self.address + len(self.values))
 
     def to_dict(self) -> dict[int, bool]:
+        """The values by address."""
         return dict(enumerate(self.values, start=self.address))
 
     def expected_response(self) -> WriteMultipleCoilsResponse:
@@ -468,11 +564,15 @@ class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
 
 
 class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
+    """
+    Writes 1 to 123 holding registers, `values` is 2 bytes for each (function code 16).
+    """
+
     FUNCTION_CODE = 16
     RESPONSE = WriteMultipleRegistersResponse
 
     def __init__(self, address: int, values: bytes) -> None:
-        quantity = len(values) // 2
+        quantity, remainder = divmod(len(values), 2)
         if not (1 <= quantity <= 0x007B):
             raise IllegalFunctionException(
                 self.FUNCTION_CODE, "not (1 <= quantity <= 0x007B)"
@@ -481,20 +581,22 @@ class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
             raise IllegalDataAddressException(
                 self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
-        if address + quantity > 0xFFFF:
+        if address + quantity > 0x10000:
             raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "address + quantity > 0xFFFF"
+                self.FUNCTION_CODE, "address + quantity > 0x10000"
             )
-        if len(values) % 2 != 0:
+        if remainder != 0:
             raise IllegalDataValueException(self.FUNCTION_CODE, "len(values) % 2 != 0")
 
         self.address = address
         self.values = values
 
     def range(self) -> range:
+        """The addresses to write."""
         return range(self.address, self.address + len(self.values) // 2)
 
     def to_dict(self) -> dict[int, int]:
+        """The values by address, as unsigned big-endian integers."""
         values = struct.unpack(">" + "H" * (len(self.values) // 2), self.values)
         return dict(enumerate(values, start=self.address))
 

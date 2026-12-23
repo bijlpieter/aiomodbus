@@ -1,11 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "aiomb"
 version = "0.2.0"
 description = "Simple asyncio compatible modbus TCP client and server"
 authors = [{ name = "Pieter Bijl", email = "bijlpieter@on.github.com" }]
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.14.0"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "pytest-cov"]
 
 [tool.coverage.run]
 branch = true
