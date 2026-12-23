@@ -16,7 +16,7 @@ from aiomb.exception import (
 )
 from aiomb.functions import ModbusRequest, ModbusResponse
 from aiomb.server import AIOModbusDummy, AIOModbusServer
-from aiomb.util import Decoder
+from aiomb.util import decode
 
 HOST = "127.0.0.1"
 
@@ -61,8 +61,8 @@ async def test_prefix_convention_maps_to_the_right_registers(server):
     ) as client:
         assert (await client.read_coils(1)).values == [True]
         assert (await client.read_discrete_inputs(10002)).values == [True]
-        assert (await client.read_holding_registers(40001)).decode.to_u16() == 42
-        assert (await client.read_input_registers(30008)).decode.to_u16() == 7
+        assert await client.read_u16(40001) == 42
+        assert await client.read_u16(30008, table="input") == 7
 
 
 @pytest.mark.parametrize("byteorder", ["<", ">"])
@@ -90,8 +90,11 @@ async def test_typed_round_trip(server, byteorder, wordorder, dtype, value, quan
         HOST, port_of(server), byteorder=byteorder, wordorder=wordorder
     ) as client:
         await getattr(client, f"write_{dtype}s")(10, value)
-        response = await client.read_holding_registers(10, quantity)
-        assert getattr(response.decode, f"to_{dtype}s")() == tuple(value)
+        read = getattr(client, f"read_{dtype}s")
+        assert await read(10, len(value)) == tuple(value)
+        assert len(server.registers) == quantity
+        if dtype not in ("i8", "u8"):
+            assert await getattr(client, f"read_{dtype}")(10) == value[0]
 
 
 @pytest.mark.parametrize(
@@ -115,8 +118,69 @@ def test_word_swapped_mixed_formats():
     # A u16 (1) followed by a word-swapped f32 (1.5), twice
     one_and_a_half = struct.pack(">f", 1.5)
     record = b"\x00\x01" + one_and_a_half[2:] + one_and_a_half[:2]
-    assert Decoder(record, wordorder="<").like("Hf") == (1, 1.5)
-    assert list(Decoder(record * 2, wordorder="<").iter_like("Hf")) == [(1, 1.5)] * 2
+    assert decode("Hf", record, ">", "<") == (1, 1.5)
+    assert decode("HfHf", record * 2, ">", "<") == (1, 1.5) * 2
+
+
+async def test_read_input_table(server):
+    async with AIOModbusClient(
+        HOST, port_of(server), addressing="prefix-convention"
+    ) as client:
+        # Input registers return their own address
+        assert await client.read_u16s(30006, 2, table="input") == (5, 6)
+        assert await client.read_u32(30002, table="input") == 0x00010002
+        assert await client.read_bytes(30002, 2, table="input") == b"\0\x01\0\x02"
+        with pytest.raises(ValueError, match="Unknown table"):
+            await client.read_u16(1, table="inputs")  # type: ignore
+
+
+async def test_read_uid_is_keyword_only(server):
+    # Otherwise, a quantity would be mistaken for a unit ID
+    async with AIOModbusClient(HOST, port_of(server)) as client:
+        assert await client.read_u16(0, uid=2) == 0
+        with pytest.raises(TypeError):
+            await client.read_u32(0, 2)  # type: ignore
+
+
+async def test_read_count_limits(server):
+    async with AIOModbusClient(HOST, port_of(server)) as client:
+        assert len(await client.read_f32s(0, 62)) == 62
+        with pytest.raises(IllegalDataValueException):
+            await client.read_f32s(0, 63)
+        for count in (0, -1):
+            with pytest.raises(IllegalDataValueException):
+                await client.read_f32s(0, count)
+        with pytest.raises(ValueError, match="even numbers"):
+            await client.read_u8s(0, 3)
+
+
+@pytest.mark.parametrize("wordorder", ["<", ">"])
+async def test_read_str_and_bytes(server, wordorder):
+    async with AIOModbusClient(
+        HOST, port_of(server), byteorder="<", wordorder=wordorder
+    ) as client:
+        await client.write_multiple_registers(0, b"AB C1 \0\0\0\0")
+        assert await client.read_str(0, 5) == "AB C1 "
+        assert await client.read_bytes(0, 5) == b"AB C1 \0\0\0\0"
+        assert await client.read_str(3, 2) == ""
+
+        await client.write_multiple_registers(0, "é1\0".encode("utf-16-be"))
+        assert await client.read_str(0, 3, encoding="utf-16-be") == "é1"
+
+        await client.write_multiple_registers(0, b"A\xff")
+        with pytest.raises(UnicodeDecodeError):
+            await client.read_str(0)
+        assert await client.read_str(0, errors="replace") == "A\ufffd"
+
+
+@pytest.mark.parametrize("byteorder", ["<", ">"])
+async def test_read_bits(server, byteorder):
+    async with AIOModbusClient(HOST, port_of(server), byteorder=byteorder) as client:
+        await client.write_u16s(0, [0b1001, 0x8000])
+        bits = await client.read_bits(0, 2)
+        assert len(bits) == 32
+        assert [i for i, bit in enumerate(bits) if bit] == [0, 3, 31]
+        assert await client.read_bits(0) == bits[:16]
 
 
 async def test_last_address_is_usable(server):
@@ -124,7 +188,7 @@ async def test_last_address_is_usable(server):
         await client.write_multiple_coils(0xFFFF, [True])
         await client.write_u16s(0xFFFF, 9)
         assert (await client.read_coils(0xFFFF)).values == [True]
-        assert (await client.read_holding_registers(0xFFFF)).decode.to_u16() == 9
+        assert await client.read_u16(0xFFFF) == 9
         with pytest.raises(IllegalDataAddressException):
             await client.read_coils(0xFFFF, 2)
 
@@ -143,10 +207,10 @@ async def test_reconnects_after_server_drops_idle_client():
 async def test_concurrent_requests_share_one_lazy_connection(server):
     client = AIOModbusClient(HOST, port_of(server))
     try:
-        responses = await asyncio.gather(
-            *(client.read_input_registers(i) for i in range(20))
+        values = await asyncio.gather(
+            *(client.read_u16(i, table="input") for i in range(20))
         )
-        assert [r.decode.to_u16() for r in responses] == list(range(20))
+        assert values == list(range(20))
         assert len(server._tasks) == 1
     finally:
         await client.close()
@@ -158,14 +222,14 @@ async def test_timeout_only_affects_its_own_request():
         async with AIOModbusClient(HOST, port_of(server)) as client:
             await client.read_coils(0)
             connection = client._connection
-            slow = asyncio.create_task(client.read_input_registers(1))
+            slow = asyncio.create_task(client.read_u16(1, table="input"))
             await asyncio.sleep(0.05)
             with pytest.raises(TimeoutError):
                 async with asyncio.timeout(0.05):
                     await client.read_input_registers(2)
-            assert (await slow).decode.to_u16() == 1
+            assert await slow == 1
             # The late response to the abandoned request is ignored
-            assert (await client.read_input_registers(3)).decode.to_u16() == 3
+            assert await client.read_u16(3, table="input") == 3
             assert client._connection is connection
 
 

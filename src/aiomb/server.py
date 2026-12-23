@@ -29,7 +29,7 @@ from aiomb.functions import (
 from aiomb.mbap import MBAPHeader
 from aiomb.register import BitTable, Register, RegisterTable, Table
 from aiomb.specification import Field, Specification, _set_value
-from aiomb.util import Addressing, Decoder, Order, encode, get_offsets
+from aiomb.util import Addressing, Order, decode, encode, get_offsets
 
 logger = logging.getLogger(__name__)
 
@@ -467,12 +467,12 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
                 raise IllegalDataAddressException(
                     fc, f"Only part of the registers of {item.name} are written"
                 )
-            decoder = Decoder(
+            raw = decode(
+                item.location.fmt,
                 data[item.start - start : item.end - start],
                 self.byteorder,
                 self.wordorder,
-            )
-            raw = decoder.like(item.location.fmt)[0]
+            )[0]
             try:
                 item.location.check_raw(raw)
             except ValueError as e:

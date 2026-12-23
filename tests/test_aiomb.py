@@ -45,7 +45,7 @@ from aiomb.functions import (
 )
 from aiomb.mbap import MBAPHeader
 from aiomb.server import AIOModbusServer
-from aiomb.util import Decoder, PrettyRepr, swap_words
+from aiomb.util import PrettyRepr, decode, swap_words
 
 
 class FakeReader:
@@ -139,35 +139,13 @@ def test_pack_and_unpack_bits_round_trip():
     ]
 
 
-def test_decoder_word_swap_numeric_and_string_conversions():
-    decoder = Decoder(b"abcd")
-    assert swap_words(decoder.data, "I") == b"cdab"
-    assert decoder.to_bytes() == b"abcd"
-    assert decoder.to_str() == "abcd"
-    assert decoder.to_bits(8) == [
-        True,
-        False,
-        False,
-        False,
-        False,
-        True,
-        True,
-        False,
-    ]
-
-    assert Decoder(b"\x01\x02").to_u16() == 0x0102
-    assert Decoder(b"\x00\x02").to_i16() == 2
-    assert Decoder(b"\x00\x00\x00\x05").to_i32() == 5
-    assert Decoder(b"\x00\x00\x00\x00\x00\x00\x00\x05").to_i64() == 5
-    assert Decoder(b"\x3f\x80\x00\x00").to_f32() == pytest.approx(1.0)
-    assert Decoder(b"\x00\x00\x00\x00\x00\x00\x00\x00").to_f64() == 0.0
-    assert Decoder(b"\x00\x00\x00\x00\x00\x00\x00\x00").to_c64() == 0j
-    assert Decoder(b"\x00\x01\x02\x03").to_u8s() == (0, 1, 2, 3)
-    assert Decoder(b"\x00\x01\x02\x03").to_i16s() == (1, 515)
-    assert Decoder(b"\x00\x00\x00\x05").to_u32s() == (5,)
-    assert Decoder(b"\x00\x00\x00\x00\x00\x00\x00\x05").to_u64s() == (5,)
-    assert Decoder(b"\x40\x00\x00\x00").to_f32s() == pytest.approx((2.0,))
-    assert Decoder(b"@@\x00\x00@\x80\x00\x00").to_f32s() == pytest.approx((3.0, 4.0))
+def test_decode_and_swap_words():
+    assert swap_words(b"abcd", "I") == b"cdab"
+    assert decode("Hf", b"\x00\x02\x3f\x80\x00\x00", ">", ">") == (2, 1.0)
+    assert decode("I", b"\x00\x02\x00\x01", ">", "<") == (0x00010002,)
+    assert decode("I", b"\x01\x00\x02\x00", "<", "<") == (0x00010002,)
+    with pytest.raises(ValueError):
+        decode("I", b"ab", ">", "<")
 
 
 def test_pretty_repr_uses_instance_attributes():

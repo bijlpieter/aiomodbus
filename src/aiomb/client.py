@@ -33,7 +33,7 @@ from aiomb.functions import (
 from aiomb.mbap import MBAPHeader
 from aiomb.register import Bit, BitTable, Register, RegisterTable
 from aiomb.specification import Base, Specification, get_base_offsets
-from aiomb.util import Addressing, encode, get_offsets
+from aiomb.util import Addressing, decode, encode, get_offsets
 
 # None is a valid value, for registers with a nan
 _MISSING: Any = object()
@@ -188,11 +188,7 @@ class AIOModbusClient:
             raise ServerResponseError(
                 f"Unit ID mismatch: {header.unit_id} (received) != {uid} (expected)"
             )
-        out = request.decode_response(pdu)
-        if isinstance(out, ReadRegistersResponse):
-            out.byteorder = self.byteorder
-            out.wordorder = self.wordorder
-        return out
+        return request.decode_response(pdu)
 
     async def _read_request[R: ReadBitsResponse | ReadRegistersResponse](
         self,
@@ -226,8 +222,8 @@ class AIOModbusClient:
         self, address: int, quantity: int = 1, uid: int | None = None
     ) -> ReadHoldingRegistersResponse:
         """
-        Read 1 to 125 holding registers (function code 3). Use `decode` of the response
-        to convert them, such as `response.decode.to_f32()`.
+        Read 1 to 125 holding registers (function code 3), as the bytes in `values` of
+        the response. Methods such as `read_f32` convert them for you.
         """
         return await self._read_request(
             ReadHoldingRegisters, address - self.holding_offset, quantity, uid
@@ -237,12 +233,301 @@ class AIOModbusClient:
         self, address: int, quantity: int = 1, uid: int | None = None
     ) -> ReadInputRegistersResponse:
         """
-        Read 1 to 125 input registers (function code 4). Use `decode` of the response to
-        convert them, such as `response.decode.to_f32()`.
+        Read 1 to 125 input registers (function code 4), as the bytes in `values` of the
+        response. Use `table="input"` of methods such as `read_f32` to convert them.
         """
         return await self._read_request(
             ReadInputRegisters, address - self.input_offset, quantity, uid
         )
+
+    async def _read_registers(
+        self, table: RegisterTable, address: int, quantity: int, uid: int | None
+    ) -> bytes:
+        if table == "holding":
+            return (await self.read_holding_registers(address, quantity, uid)).values
+        if table == "input":
+            return (await self.read_input_registers(address, quantity, uid)).values
+        raise ValueError(f"Unknown table: {table!r}")
+
+    async def _read_sequence(
+        self,
+        address: int,
+        dtype: str,
+        count: int,
+        uid: int | None,
+        table: RegisterTable,
+    ) -> tuple[Any, ...]:
+        """Read `count` values of a struct format character."""
+        quantity, remainder = divmod(count * struct.calcsize(f">{dtype}"), 2)
+        if remainder != 0:
+            raise ValueError(
+                "8-bit values must be read in even numbers, as each register holds two"
+            )
+        data = await self._read_registers(table, address, quantity, uid)
+        return self._unpack(f"{count}{dtype}", data)
+
+    async def read_bytes(
+        self,
+        address: int,
+        quantity: int = 1,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> bytes:
+        """
+        Read the bytes of 1 to 125 registers, as they were received: `byteorder` and
+        `wordorder` do not apply.
+        """
+        return await self._read_registers(table, address, quantity, uid)
+
+    async def read_str(
+        self,
+        address: int,
+        quantity: int = 1,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+        encoding: str = "utf-8",
+        errors: str = "strict",
+    ) -> str:
+        """
+        Read text from 1 to 125 registers, which hold 2 bytes each. Null characters at
+        the end are removed, as devices use those to fill unused registers. Like for
+        `read_bytes`, `byteorder` and `wordorder` do not apply.
+        """
+        data = await self._read_registers(table, address, quantity, uid)
+        return data.decode(encoding, errors).rstrip("\0")
+
+    async def read_bits(
+        self,
+        address: int,
+        quantity: int = 1,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> list[bool]:
+        """
+        Read the bits of 1 to 125 registers, 16 for each. Those of a register start at
+        the least significant one, so for a single register `bits[3]` is its bit 3. Use
+        `read_coils` or `read_discrete_inputs` for bits with an address of their own.
+        """
+        registers = await self._read_sequence(address, "H", quantity, uid, table)
+        return [bool(value >> bit & 1) for value in registers for bit in range(16)]
+
+    async def read_i8s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """
+        Read `count` consecutive signed 8-bit integers from registers. Each register
+        holds two, so `count` should be even.
+        """
+        return await self._read_sequence(address, "b", count, uid, table)
+
+    async def read_u8s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """
+        Read `count` consecutive unsigned 8-bit integers from registers. Each register
+        holds two, so `count` should be even.
+        """
+        return await self._read_sequence(address, "B", count, uid, table)
+
+    async def read_i16(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> int:
+        """Read a signed 16-bit integer from registers."""
+        return (await self._read_sequence(address, "h", 1, uid, table))[0]
+
+    async def read_i16s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """Read `count` consecutive signed 16-bit integers from registers."""
+        return await self._read_sequence(address, "h", count, uid, table)
+
+    async def read_u16(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> int:
+        """Read an unsigned 16-bit integer from registers."""
+        return (await self._read_sequence(address, "H", 1, uid, table))[0]
+
+    async def read_u16s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """Read `count` consecutive unsigned 16-bit integers from registers."""
+        return await self._read_sequence(address, "H", count, uid, table)
+
+    async def read_i32(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> int:
+        """Read a signed 32-bit integer from registers."""
+        return (await self._read_sequence(address, "i", 1, uid, table))[0]
+
+    async def read_i32s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """Read `count` consecutive signed 32-bit integers from registers."""
+        return await self._read_sequence(address, "i", count, uid, table)
+
+    async def read_u32(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> int:
+        """Read an unsigned 32-bit integer from registers."""
+        return (await self._read_sequence(address, "I", 1, uid, table))[0]
+
+    async def read_u32s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """Read `count` consecutive unsigned 32-bit integers from registers."""
+        return await self._read_sequence(address, "I", count, uid, table)
+
+    async def read_i64(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> int:
+        """Read a signed 64-bit integer from registers."""
+        return (await self._read_sequence(address, "q", 1, uid, table))[0]
+
+    async def read_i64s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """Read `count` consecutive signed 64-bit integers from registers."""
+        return await self._read_sequence(address, "q", count, uid, table)
+
+    async def read_u64(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> int:
+        """Read an unsigned 64-bit integer from registers."""
+        return (await self._read_sequence(address, "Q", 1, uid, table))[0]
+
+    async def read_u64s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[int, ...]:
+        """Read `count` consecutive unsigned 64-bit integers from registers."""
+        return await self._read_sequence(address, "Q", count, uid, table)
+
+    async def read_f16(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> float:
+        """Read a 16-bit float from registers."""
+        return (await self._read_sequence(address, "e", 1, uid, table))[0]
+
+    async def read_f16s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[float, ...]:
+        """Read `count` consecutive 16-bit floats from registers."""
+        return await self._read_sequence(address, "e", count, uid, table)
+
+    async def read_f32(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> float:
+        """Read a 32-bit float from registers."""
+        return (await self._read_sequence(address, "f", 1, uid, table))[0]
+
+    async def read_f32s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[float, ...]:
+        """Read `count` consecutive 32-bit floats from registers."""
+        return await self._read_sequence(address, "f", count, uid, table)
+
+    async def read_f64(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> float:
+        """Read a 64-bit float from registers."""
+        return (await self._read_sequence(address, "d", 1, uid, table))[0]
+
+    async def read_f64s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[float, ...]:
+        """Read `count` consecutive 64-bit floats from registers."""
+        return await self._read_sequence(address, "d", count, uid, table)
+
+    async def read_c64(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> complex:
+        """Read a 64-bit complex number from registers."""
+        return (await self._read_sequence(address, "F", 1, uid, table))[0]
+
+    async def read_c64s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[complex, ...]:
+        """Read `count` consecutive 64-bit complex numbers from registers."""
+        return await self._read_sequence(address, "F", count, uid, table)
+
+    async def read_c128(
+        self, address: int, *, uid: int | None = None, table: RegisterTable = "holding"
+    ) -> complex:
+        """Read a 128-bit complex number from registers."""
+        return (await self._read_sequence(address, "D", 1, uid, table))[0]
+
+    async def read_c128s(
+        self,
+        address: int,
+        count: int,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[complex, ...]:
+        """Read `count` consecutive 128-bit complex numbers from registers."""
+        return await self._read_sequence(address, "D", count, uid, table)
 
     async def write_single_coil(
         self, address: int, value: bool, uid: int | None = None
@@ -288,6 +573,9 @@ class AIOModbusClient:
 
     def _pack(self, fmt: str, data: Sequence[Any]) -> bytes:
         return encode(fmt, data, self.byteorder, self.wordorder)
+
+    def _unpack(self, fmt: str, data: bytes) -> tuple[Any, ...]:
+        return decode(fmt, data, self.byteorder, self.wordorder)
 
     async def _write_sequence[T](
         self, address: int, dtype: str, data: T | Sequence[T], uid: int | None = None
@@ -384,19 +672,12 @@ class AIOModbusClient:
         """Write one or more 128-bit complex numbers to holding registers."""
         return await self._write_sequence(address, "D", data, uid=uid)
 
-    async def _read_bits(
+    async def _read_bit_table(
         self, table: BitTable, address: int, quantity: int, uid: int | None
     ) -> list[bool]:
         if table == "coil":
             return (await self.read_coils(address, quantity, uid)).values
         return (await self.read_discrete_inputs(address, quantity, uid)).values
-
-    async def _read_registers(
-        self, table: RegisterTable, address: int, quantity: int, uid: int | None
-    ) -> ReadRegistersResponse:
-        if table == "holding":
-            return await self.read_holding_registers(address, quantity, uid)
-        return await self.read_input_registers(address, quantity, uid)
 
     @overload
     async def read[S: Specification](
@@ -426,15 +707,15 @@ class AIOModbusClient:
         values: dict[str, Any] = {}
         for block in target._read_blocks():
             if block.table == "coil" or block.table == "discrete":
-                bits = await self._read_bits(
+                bits = await self._read_bit_table(
                     block.table, bit_offset + block.address, block.quantity, uid
                 )
                 values |= block.from_raw(block.select_bits(bits))
             else:
-                response = await self._read_registers(
+                data = await self._read_registers(
                     block.table, register_offset + block.address, block.quantity, uid
                 )
-                values |= block.from_raw(response.decode.like(block.fmt))
+                values |= block.from_raw(self._unpack(block.fmt, data))
         return target._from_values(values)
 
     @overload
@@ -451,12 +732,12 @@ class AIOModbusClient:
         """Read `count` consecutive values, starting at the address of `target`."""
         if isinstance(target, Bit):
             return tuple(
-                await self._read_bits(target.table, target.address, count, uid)
+                await self._read_bit_table(target.table, target.address, count, uid)
             )
-        response = await self._read_registers(
+        data = await self._read_registers(
             target.table, target.address, target.quantity(count), uid
         )
-        raw = response.decode.like(f"{count}{target.fmt}")
+        raw = self._unpack(f"{count}{target.fmt}", data)
         return tuple(target.from_raw(value) for value in raw)
 
     @overload

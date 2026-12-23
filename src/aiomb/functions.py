@@ -6,7 +6,7 @@ include the header that Modbus TCP puts in front, see `aiomb.mbap`.
 """
 
 import struct
-from typing import Literal, Self
+from typing import Self
 
 from aiomb.exception import (
     IllegalDataAddressException,
@@ -15,7 +15,7 @@ from aiomb.exception import (
     ModbusException,
     ServerResponseError,
 )
-from aiomb.util import Decoder, PrettyRepr, pack_bits, subclasses, unpack_bits
+from aiomb.util import PrettyRepr, pack_bits, subclasses, unpack_bits
 
 
 class ModbusResponse(PrettyRepr):
@@ -87,23 +87,10 @@ class ReadDiscreteInputsResponse(ReadBitsResponse):
 
 
 class ReadRegistersResponse(ModbusResponse):
-    """
-    Base class of responses with registers. The raw bytes are in `values`, use `decode`
-    to convert them.
-    """
+    """Base class of responses with registers, as the raw bytes in `values`."""
 
     def __init__(self, values: bytes) -> None:
         self.values = values
-        self.byteorder: Literal["<", ">"] = ">"
-        self.wordorder: Literal["<", ">"] = ">"
-
-    @property
-    def decode(self) -> Decoder:
-        """
-        Converts the registers to other types, using the byte and word order of the
-        client.
-        """
-        return Decoder(self.values, byteorder=self.byteorder, wordorder=self.wordorder)
 
     @classmethod
     def decode_response(cls, data: bytes) -> Self:

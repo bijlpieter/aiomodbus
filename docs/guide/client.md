@@ -38,44 +38,68 @@ If the connection was closed, by you or by the server, the next request opens a 
 
 ## Reading
 
-| Method                                      | Reads             | Max quantity | Result            |
-| ------------------------------------------- | ----------------- | ------------ | ----------------- |
-| `read_coils(address, quantity=1)`             | Coils             | 2000         | `response.values` |
-| `read_discrete_inputs(address, quantity=1)`   | Discrete inputs   | 2000         | `response.values` |
-| `read_holding_registers(address, quantity=1)` | Holding registers | 125          | `response.decode` |
-| `read_input_registers(address, quantity=1)`   | Input registers   | 125          | `response.decode` |
+To read typed values from registers, use the method of the data type. The singular one returns one
+value, and the plural one a tuple of `count` values:
 
-For coils and discrete inputs, `values` is a `list[bool]`. For registers, `values` holds
-the raw `bytes` and `decode` converts them:
+| Type             | One value                                  | Several values                                 |
+| ---------------- | ------------------------------------------ | ---------------------------------------------- |
+| Signed integer   | `read_i16` `read_i32` `read_i64`           | `read_i8s` `read_i16s` `read_i32s` `read_i64s` |
+| Unsigned integer | `read_u16` `read_u32` `read_u64`           | `read_u8s` `read_u16s` `read_u32s` `read_u64s` |
+| Float            | `read_f16` `read_f32` `read_f64`           | `read_f16s` `read_f32s` `read_f64s`            |
+| Complex          | `read_c64` `read_c128`                     | `read_c64s` `read_c128s`                       |
+
+```py
+await client.read_f32(address=20)             # a float, from 2 registers
+await client.read_f32s(address=20, count=3)   # a tuple of 3 floats, from 6 registers
+await client.read_u16(address=7, table="input")  # from an input register
+```
+
+They read holding registers, unless you pass `table="input"`. Pass `table` and `uid` by name. One request reads at most 125 registers,
+so for example 62 values of 32 bits. `read_i8s` and `read_u8s` need an even `count`, since each
+register holds two values.
+
+To read values of different types with one request, describe them in a
+[specification](specifications.md).
+
+### Text, bytes and bits
+
+These take a `quantity` of registers (1 by default), and also accept `table="input"`:
+
+| Method                         | Result                                                              |
+| ------------------------------ | ------------------------------------------------------------------- |
+| `read_str(address, quantity)`   | A `str` of up to 2 bytes for each register, without the null characters at the end |
+| `read_bytes(address, quantity)` | The `bytes` exactly as received, 2 for each register                |
+| `read_bits(address, quantity)`  | A `list[bool]` with 16 bits for each register                       |
+
+```py
+await client.write_multiple_registers(address=200, values=b"AB-123\0\0")
+print(await client.read_str(address=200, quantity=4))  #> AB-123
+
+await client.write_u16s(address=210, data=0b1001)
+bits = await client.read_bits(address=210)
+print(bits[:4])  #> [True, False, False, True]
+```
+
+- `read_str` decodes UTF-8, use `encoding` and `errors` to change that, as for `bytes.decode`.
+- The bits of each register start at the least significant one, so `bits[3]` is bit 3 of the first
+  register, and `bits[16]` is bit 0 of the second. If each bit has a meaning, a `Flag` is often
+  [more convenient](registers.md#enums).
+- The byte and word order of the client do not apply to `read_str` and `read_bytes`.
+
+### Coils, discrete inputs and responses
+
+There is also a method for each function code, which returns the response:
+
+| Method                                        | Reads             | Max quantity | `response.values` |
+| --------------------------------------------- | ----------------- | ------------ | ----------------- |
+| `read_coils(address, quantity=1)`             | Coils             | 2000         | `list[bool]`      |
+| `read_discrete_inputs(address, quantity=1)`   | Discrete inputs   | 2000         | `list[bool]`      |
+| `read_holding_registers(address, quantity=1)` | Holding registers | 125          | `bytes`           |
+| `read_input_registers(address, quantity=1)`   | Input registers   | 125          | `bytes`           |
 
 ```py
 coils = await client.read_coils(address=75, quantity=3)
 print(coils.values)  #> [False, False, False]
-
-response = await client.read_holding_registers(address=100, quantity=2)
-response.decode.to_f32()   # the 2 registers as one 32-bit float
-response.decode.to_u16s()  # the same 2 registers as a tuple of 16-bit integers
-```
-
-The decoder has these methods:
-
-| Type             | Single value                           | Tuple of values                            |
-| ---------------- | -------------------------------------- | ------------------------------------------ |
-| Signed integer   | `to_i8` `to_i16` `to_i32` `to_i64`     | `to_i8s` `to_i16s` `to_i32s` `to_i64s`     |
-| Unsigned integer | `to_u8` `to_u16` `to_u32` `to_u64`     | `to_u8s` `to_u16s` `to_u32s` `to_u64s`     |
-| Float            | `to_f16` `to_f32` `to_f64`             | `to_f16s` `to_f32s` `to_f64s`              |
-| Complex          | `to_c64` `to_c128`                     | `to_c64s` `to_c128s`                       |
-| Other            | `to_bytes` `to_str`                    | `to_bits` (a list)                         |
-
-The data must match the type exactly. A register is 16 bits, so read 1 register for
-`to_u16`, 2 for `to_f32`, 4 for `to_f64`, and so on. A mismatch raises an error.
-
-For mixed types, use `like` with a [`struct` format](https://docs.python.org/3/library/struct.html#format-characters),
-without a byte order prefix:
-
-```py
-response = await client.read_holding_registers(address=0, quantity=3)
-status, temperature = response.decode.like("Hf")
 ```
 
 ## Writing

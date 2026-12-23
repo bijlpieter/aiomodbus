@@ -2,7 +2,7 @@
 
 A lightweight, asyncio-native Modbus TCP client and server for Python.
 
-- **Typed reads and writes**: `write_f32s(...)` and `response.decode.to_f32()` instead of
+- **Typed reads and writes**: `write_f32s(...)` and `read_f32s(...)` instead of
   manual `struct` juggling.
 - **Scaled values**: describe a register once, then read and write `230.56` while the
   device stores `23056`.
@@ -38,8 +38,7 @@ async def main():
         async with AIOModbusClient(host="127.0.0.1", port=5020) as client:
             await client.write_f32s(address=100, data=[21.5, 48.0])
 
-            response = await client.read_holding_registers(address=100, quantity=4)
-            print(response.decode.to_f32s())  # (21.5, 48.0)
+            print(await client.read_f32s(address=100, count=2))  # (21.5, 48.0)
 
 
 asyncio.run(main())

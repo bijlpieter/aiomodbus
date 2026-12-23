@@ -18,7 +18,6 @@ nav = [
     { "Client" = "reference/client.md" },
     { "Server" = "reference/server.md" },
     { "Registers and specifications" = "reference/definitions.md" },
-    { "Decoder" = "reference/decoder.md" },
     { "Requests and responses" = "reference/requests.md" },
     { "Exceptions" = "reference/exceptions.md" },
   ] },

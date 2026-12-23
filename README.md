@@ -43,8 +43,7 @@ async def main():
     ):
         # Simple data types
         await client.write_f32s(address=1, data=1234.5)
-        response = await client.read_holding_registers(address=1, quantity=2)
-        print(response.decode.to_f32())  # 1234.5
+        print(await client.read_f32(address=1))  # 1234.5
 
         # A whole device, 21.5 is stored as 215
         await client.write(Boiler(setpoint=21.5, energy=0.0), only=["setpoint"])

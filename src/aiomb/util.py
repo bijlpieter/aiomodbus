@@ -2,7 +2,7 @@
 
 import re
 import struct
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import Any, Literal
 
 type Order = Literal["<", ">"]
@@ -81,138 +81,18 @@ def swap_words(data: bytes, fmt: str) -> bytes:
 def encode(
     fmt: str, values: Sequence[Any], byteorder: Order, wordorder: Order
 ) -> bytes:
-    """The reverse of `Decoder.like`."""
+    """Convert values to the bytes of registers, `fmt` has no byte order prefix."""
     data = struct.pack(byteorder + fmt, *values)
     return data if wordorder == ">" else swap_words(data, fmt)
 
 
-class Decoder:
-    """
-    Converts the bytes of registers to other types.
-
-    Methods such as `to_f32` return a single value, and those such as `to_f32s` a tuple
-    of all values. The data should have exactly the size of the type, or for a tuple a
-    multiple of it.
-    """
-
-    def __init__(
-        self,
-        data: bytes,
-        byteorder: Literal["<", ">"] = ">",
-        wordorder: Literal["<", ">"] = ">",
-    ):
-        self.data = data
-        self.byteorder = byteorder
-        self.wordorder = wordorder
-
-    def like(self, fmt: str) -> tuple:
-        """
-        Decode mixed types, using a struct format without a byte order prefix. For
-        example, "Hf" is an unsigned 16-bit integer followed by a 32-bit float.
-        """
-        data = self.data if self.wordorder == ">" else swap_words(self.data, fmt)
-        return struct.unpack(self.byteorder + fmt, data)
-
-    def iter_like(self, fmt: str) -> Iterable[tuple]:
-        """Decode repeated groups of mixed types, see `like`."""
-        data = self.data
-        if self.wordorder == "<":
-            repeat = len(data) // struct.calcsize(f">{fmt}")
-            data = swap_words(data, fmt * repeat)
-        return struct.iter_unpack(self.byteorder + fmt, data)
-
-    def to_bytes(self) -> bytes:
-        """The original data, without changes to the byte or word order."""
-        return self.data
-
-    def to_str(self, encoding: str = "utf-8", errors: str = "strict") -> str:
-        """Decode text, the byte and word order do not apply."""
-        return self.data.decode(encoding, errors)
-
-    def to_bits(self, quantity: int | None = None) -> list[bool]:
-        """
-        The bits of each byte, starting at the least significant one. The byte and word
-        order do not apply.
-        """
-        return unpack_bits(self.data, quantity)
-
-    def to_i8(self) -> int:
-        return self.like("b")[0]
-
-    def to_u8(self) -> int:
-        return self.like("B")[0]
-
-    def to_i16(self) -> int:
-        return self.like("h")[0]
-
-    def to_u16(self) -> int:
-        return self.like("H")[0]
-
-    def to_i32(self) -> int:
-        return self.like("i")[0]
-
-    def to_u32(self) -> int:
-        return self.like("I")[0]
-
-    def to_i64(self) -> int:
-        return self.like("q")[0]
-
-    def to_u64(self) -> int:
-        return self.like("Q")[0]
-
-    def to_f16(self) -> float:
-        return self.like("e")[0]
-
-    def to_f32(self) -> float:
-        return self.like("f")[0]
-
-    def to_f64(self) -> float:
-        return self.like("d")[0]
-
-    def to_c64(self) -> complex:
-        return self.like("F")[0]
-
-    def to_c128(self) -> complex:
-        return self.like("D")[0]
-
-    def to_i8s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data)}b")
-
-    def to_u8s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data)}B")
-
-    def to_i16s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data) // 2}h")
-
-    def to_u16s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data) // 2}H")
-
-    def to_i32s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data) // 4}i")
-
-    def to_u32s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data) // 4}I")
-
-    def to_i64s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data) // 8}q")
-
-    def to_u64s(self) -> tuple[int, ...]:
-        return self.like(f"{len(self.data) // 8}Q")
-
-    def to_f16s(self) -> tuple[float, ...]:
-        return self.like(f"{len(self.data) // 2}e")
-
-    def to_f32s(self) -> tuple[float, ...]:
-        return self.like(f"{len(self.data) // 4}f")
-
-    def to_f64s(self) -> tuple[float, ...]:
-        return self.like(f"{len(self.data) // 8}d")
-
-    def to_c64s(self) -> tuple[complex, ...]:
-        return self.like(f"{len(self.data) // 8}F")
-
-    def to_c128s(self) -> tuple[complex, ...]:
-        return self.like(f"{len(self.data) // 16}D")
+def decode(
+    fmt: str, data: bytes, byteorder: Order, wordorder: Order
+) -> tuple[Any, ...]:
+    """The reverse of `encode`."""
+    if wordorder == "<":
+        data = swap_words(data, fmt)
+    return struct.unpack(byteorder + fmt, data)
 
 
 class PrettyRepr:

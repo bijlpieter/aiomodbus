@@ -164,8 +164,7 @@ async def test_max_gap():
     server = AIOModbusSpecificationServer(values, port=0)
     async with asyncio.timeout(5), server, connect(server) as client:
         assert await client.read(Gaps) == values
-        response = await client.read_holding_registers(0, 5)
-        assert response.decode.to_u16s() == (1, 0, 0, 0, 2)
+        assert await client.read_u16s(0, 5) == (1, 0, 0, 0, 2)
         with pytest.raises(IllegalDataAddressException):
             await client.read_holding_registers(4, 6)
         for address, quantity in ((0, 5), (2, 1)):
@@ -187,7 +186,7 @@ async def test_addressing():
         async with connect(server, addressing="prefix-convention") as client:
             assert await client.read(Prefixed) == values
         async with connect(server) as client:
-            assert (await client.read_holding_registers(0)).decode.to_u16() == 1
+            assert await client.read_u16(0) == 1
 
     with pytest.raises(ValueError, match="not possible with this addressing"):
         AIOModbusSpecificationServer(make_device(), addressing="one-based")
@@ -199,7 +198,7 @@ async def test_invalid_values(server, capsys):
         with pytest.raises(ServerDeviceFailureException):
             await client.read_holding_registers(0)
         # Other values are still available
-        assert (await client.read_holding_registers(3)).decode.to_u16() == 2315
+        assert await client.read_u16(3) == 2315
 
         server.values.phases.pop()
         with pytest.raises(ServerDeviceFailureException):

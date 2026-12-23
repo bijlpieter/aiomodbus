@@ -84,15 +84,14 @@ async def test_client_all_functions():
 
         registers = list(range(1000, 1123))
         await client.write_u16s(10, registers)
-        response = await client.read_holding_registers(10, 123)
-        assert response.decode.to_u16s() == tuple(registers)
+        assert await client.read_u16s(10, 123) == tuple(registers)
         assert len((await client.read_holding_registers(0, 125)).values) == 250
         await client.write_single_register(10, 0xABCD)
-        assert (await client.read_holding_registers(10)).decode.to_u16() == 0xABCD
-        assert (await client.read_input_registers(300)).decode.to_u16() == 300
+        assert await client.read_u16(10) == 0xABCD
+        assert await client.read_u16(300, table="input") == 300
 
         await client.write_u16s(0xFFFF, 5)
-        assert (await client.read_holding_registers(0xFFFF)).decode.to_u16() == 5
+        assert await client.read_u16(0xFFFF) == 5
 
 
 async def test_client_concurrent_requests():
@@ -101,10 +100,10 @@ async def test_client_concurrent_requests():
         PymodbusServer() as port,
         AIOModbusClient(HOST, port) as client,
     ):
-        responses = await asyncio.gather(
-            *(client.read_input_registers(i) for i in range(200))
+        values = await asyncio.gather(
+            *(client.read_u16(i, table="input") for i in range(200))
         )
-        assert [r.decode.to_u16() for r in responses] == list(range(200))
+        assert values == list(range(200))
 
 
 async def test_client_error_response():
@@ -115,7 +114,7 @@ async def test_client_error_response():
     ):
         with pytest.raises(IllegalDataAddressException):
             await client.read_holding_registers(99, 2)
-        assert (await client.read_holding_registers(99)).decode.to_u16() == 0
+        assert await client.read_u16(99) == 0
 
 
 VALUES = [
@@ -138,6 +137,8 @@ async def test_types_and_word_order(wordorder, word_order, dtype, datatype, valu
         port = port_of(server)
         async with AIOModbusClient(HOST, port, wordorder=wordorder) as client:
             await getattr(client, f"write_{dtype}s")(0, value)
+            read = await getattr(client, f"read_{dtype}")(0)
+            assert read == pytest.approx(value)
         registers = AsyncModbusTcpClient.convert_to_registers(
             value, datatype, word_order=word_order
         )

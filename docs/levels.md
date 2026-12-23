@@ -55,7 +55,7 @@ print(struct.unpack(">H", response.values))  #> (215,)
 ```
 
 You do everything else yourself. The address is sent as it is, so the `addressing` of the
-client does not apply, and neither do its `byteorder` and `wordorder` to the bytes you write.
+client does not apply, and neither do its `byteorder` and `wordorder`.
 
 ### What it checks
 
@@ -111,19 +111,12 @@ requests of level 1 for you:
 await client.write_u16s(address=0, data=215)
 await client.write_f32s(address=1, data=1234.5)
 
-response = await client.read_holding_registers(address=0, quantity=1)
-print(response.decode.to_u16() / 10)  #> 21.5
-
-response = await client.read_holding_registers(address=1, quantity=2)
-print(response.decode.to_f32())  #> 1234.5
+print(await client.read_u16(address=0) / 10)  #> 21.5
+print(await client.read_f32(address=1))  #> 1234.5
 ```
 
-If values of different types are next to each other, read them with one request:
-
-```py
-response = await client.read_holding_registers(address=0, quantity=3)
-print(response.decode.like("Hf"))  #> (215, 1234.5)
-```
+Use `read_f32s` to read several floats at once, and `read_str`, `read_bytes` or `read_bits` for data
+that is not a number.
 
 The [`byteorder`, `wordorder`](guide/client.md#byte-and-word-order) and
 [`addressing`](guide/client.md#addressing) of the client now apply, so you set those once
@@ -139,18 +132,16 @@ await client.write_u16s(address=0, data=21.5)  # raises struct.error
 await client.write_f32s(address=1, data=1e40)  # raises OverflowError
 ```
 
-**When decoding**, that the number of registers is exactly right for the data type:
+**When reading**, the number of registers follows from the data type, so you cannot read too few or
+too many. Each register holds two 8-bit values, so an odd number of those is refused:
 
 ```py
-response = await client.read_holding_registers(address=1, quantity=1)
-response.decode.to_f32()  # raises struct.error
+await client.read_u8s(address=0, count=3)  # raises ValueError
 ```
-
-With `wordorder="<"`, this last mistake raises a `ValueError` instead.
 
 !!! warning "Not checked"
 
-    - Whether it is the *right* data type. Two registers with a float can also be decoded as a
+    - Whether it is the *right* data type. Two registers with a float can also be read as a
       `u32` or two `u16`s, which gives a wrong number instead of an error.
     - Whether the value makes sense. This level does not know that the setpoint is stored in
       tenths of a degree, or that it is at most 80 °C.
@@ -180,9 +171,8 @@ print(await client.read(SETPOINT))  #> 21.5
 print(await client.read(ENERGY))  #> 1234.5
 ```
 
-The number of registers follows from the `dtype`, so the size mistake of level 2 can no longer
-happen. [`Coil` and `DiscreteInput`](guide/registers.md#coils-and-discrete-inputs) do the same
-for single bits.
+[`Coil` and `DiscreteInput`](guide/registers.md#coils-and-discrete-inputs) do the same for single
+bits.
 
 ### What it adds
 
@@ -327,7 +317,7 @@ If you also need JSON, custom rules or conversion of untrusted input, specificat
 | Too many registers, or an impossible address    | Yes     | Yes     | Yes     | Yes     |
 | A response that does not belong to the request  | Yes     | Yes     | Yes     | Yes     |
 | A value that does not fit its data type         | No      | Yes     | Yes     | Yes     |
-| Reading too few registers for a data type       | No      | Yes     | Cannot happen | Cannot happen |
+| Reading too few registers for a data type       | No      | Cannot happen | Cannot happen | Cannot happen |
 | Writing a value outside the limits of the device | No     | No      | Yes     | Yes     |
 | Writing the special value for "missing" by accident | No  | No      | Yes     | Yes     |
 | A type hint that contradicts the register       | No      | No      | By a type checker | Yes |
