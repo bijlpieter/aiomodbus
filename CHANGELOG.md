@@ -1,0 +1,20 @@
+# Changelog
+
+Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, only a new major version can break
+existing code.
+
+## 1.0.0 (2026-12-23)
+
+The first stable release. The 0.x versions were prototypes with a different API, so their changes are not listed.
+
+- **Client** with methods for each data type, such as `read_f32` and `write_u16s`, and for function codes 1 to 6, 15
+  and 16. Requests can run concurrently, and the connection is opened again when needed.
+- **Values of different types** in one request, with `read_struct` and `write_struct`.
+- **Specifications** that describe a device as a class, including nested and repeated data, limits, enums and
+  missing values.
+- **Byte order, word order and address numbering** can be set for a client, and the orders also for a device or a
+  single value.
+- **Servers** that keep registers in memory, share a specification, or answer each request with your own code.
+- **Proxy** to pass requests on to one or more devices.
+- **Command line tool** to read, write, serve and proxy without writing code.
+- Python 3.12 and newer, without dependencies, and fully type hinted.

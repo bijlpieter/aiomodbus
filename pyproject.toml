@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiomb"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Simple asyncio compatible modbus TCP client and server"
 authors = [{ name = "Pieter Bijl", email = "43391350+bijlpieter@users.noreply.github.com" }]
 readme = "README.md"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 keywords = ["modbus", "modbus-tcp", "asyncio", "client", "server", "proxy", "plc"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
@@ -32,6 +32,7 @@ classifiers = [
 Documentation = "https://bijlpieter.github.io/aiomodbus/"
 Source = "https://github.com/bijlpieter/aiomodbus"
 Issues = "https://github.com/bijlpieter/aiomodbus/issues"
+Changelog = "https://github.com/bijlpieter/aiomodbus/blob/main/CHANGELOG.md"
 
 [project.scripts]
 aiomb = "aiomb.cli:main"
