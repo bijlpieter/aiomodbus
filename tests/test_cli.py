@@ -4,8 +4,9 @@ import sys
 
 import pytest
 
-from aiomb import AIOModbusDummy, AIOModbusServer
-from aiomb.cli import format_float, main, parse_target
+from aiomb import AIOModbusClient, AIOModbusDummy, AIOModbusServer
+from aiomb.cli import format_float, main, make_parser, parse_target, run_proxy
+from aiomb.exception import GatewayPathUnavailableException
 
 
 @pytest.fixture
@@ -59,6 +60,24 @@ async def test_other_tables(run, server):
     assert (await run("read", 7, "--table=input"))[1] == "7: 7\n"
 
 
+async def test_write_single(run, monkeypatch):
+    codes = []
+    handle = AIOModbusDummy.handle
+
+    async def record(self, request, uid):
+        codes.append((request.FUNCTION_CODE, request.address))
+        return await handle(self, request, uid)
+
+    monkeypatch.setattr(AIOModbusDummy, "handle", record)
+    assert await run("write", 5, "--single", "--gain=10", "1.5", "2") == (0, "", "")
+    assert await run("write", 7, "--single", "--type=i16", "-1") == (0, "", "")
+    assert await run("write", 8, "--single", "--byteorder=little", "1") == (0, "", "")
+    assert await run("write", 1, "--single", "--table=coil", "1", "0") == (0, "", "")
+    assert codes == [(6, 5), (6, 6), (6, 7), (6, 8), (5, 1), (5, 2)]
+    assert (await run("read", 5, "--count=4"))[1] == "5: 15\n6: 20\n7: 65535\n8: 256\n"
+    assert (await run("read", 1, "--table=coil"))[1] == "1: True\n"
+
+
 async def test_defaults_bits_and_padding(run, server):
     server.registers[0] = 0b1001
     assert (await run("read", 0))[1] == "0: 9\n"
@@ -75,6 +94,7 @@ async def test_defaults_bits_and_padding(run, server):
     "args, message",
     [
         (["write", "70000"], "does not fit in u16"),
+        (["write", "--single", "1", "70000"], "does not fit in u16"),
         (["write", "abc"], "invalid literal"),
         (["write", "--type=bytes", "012"], "hexadecimal"),
         (["write", "--type=bytes", "01"], "should be 2 bytes"),
@@ -121,6 +141,9 @@ async def test_connection_errors(capsys):
         ["write", "host", "0"],
         ["write", "host", "0", "1", "--table=input"],
         ["write", "host", "0", "1", "--count=2"],
+        ["write", "host", "0", "1", "--single", "--type=u32"],
+        ["proxy"],
+        ["proxy", "host", "--max-concurrent=0"],
     ],
 )
 def test_usage_errors(argv, capsys):
@@ -143,6 +166,30 @@ def test_format_float():
         stored = float(value)
         assert format_float(stored, ">f") == value
     assert format_float(65504.0, ">e") == "65504.0"
+
+
+async def test_proxy_command(server, caplog, capsys):
+    caplog.set_level("INFO", logger="aiomb.cli")
+    server.registers[0] = 7
+    argv = ["proxy", f"127.0.0.1:{server.port}", "--port=0", "--timeout=20"]
+    args = make_parser().parse_args(argv)
+    task = asyncio.create_task(run_proxy(args))
+    try:
+        while not (line := capsys.readouterr().out):
+            await asyncio.sleep(0.01)
+        assert line.startswith(f"Proxy for 127.0.0.1:{server.port} on 127.0.0.1:")
+        port = int(line.split(":")[-1].split(",")[0])
+        async with AIOModbusClient("127.0.0.1", port) as client:
+            assert await client.read_u16(0, uid=3) == 7
+            assert "Unit 3: ReadHoldingRegisters(address=0, quantity=1)" in caplog.text
+            await server.close()
+            with pytest.raises(GatewayPathUnavailableException):
+                await client.read_u16(1)
+            assert "address=1, quantity=1) -> GatewayPathUnavail" in caplog.text
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 async def test_serve_and_watch():

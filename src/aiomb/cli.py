@@ -9,10 +9,11 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from aiomb.client import AIOModbusClient
-from aiomb.exception import AIOMBResponseException
+from aiomb.exception import AIOMBResponseException, ModbusException
 from aiomb.functions import ModbusRequest, ModbusResponse
+from aiomb.proxy import AIOModbusProxy
 from aiomb.register import Bytes, Coil, DiscreteInput, Location, Register, String
-from aiomb.server import AIOModbusDummy
+from aiomb.server import AIOModbusDummy, AIOModbusServer
 
 logger = logging.getLogger(__name__)
 
@@ -20,16 +21,29 @@ INTEGERS = ["u16", "i16", "u32", "i32", "u64", "i64", "u8", "i8"]
 FLOATS = ["f16", "f32", "f64"]
 COMPLEX = ["c64", "c128"]
 NUMBERS = INTEGERS + FLOATS + COMPLEX
+SINGLE = ["u16", "i16", "f16"]  # Can be written with function code 6
 BOOLS = {"1": True, "true": True, "on": True, "0": False, "false": False, "off": False}
 
 
-class LoggingServer(AIOModbusDummy):
-    """Stores values in memory, and logs all requests."""
+class LogRequests(AIOModbusServer):
+    """Logs all requests, with their response or error."""
 
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
-        response = await super().handle(request, uid)
+        try:
+            response = await super().handle(request, uid)
+        except ModbusException as e:
+            logger.info(f"Unit {uid}: {request!r} -> {e}")
+            raise
         logger.info(f"Unit {uid}: {request!r} -> {response!r}")
         return response
+
+
+class LoggingServer(LogRequests, AIOModbusDummy):
+    pass
+
+
+class LoggingProxy(LogRequests, AIOModbusProxy):
+    pass
 
 
 def parse_int(text: str) -> int:
@@ -174,20 +188,70 @@ async def run_write(args: argparse.Namespace) -> None:
     else:
         location = make_location(args)
     async with make_client(args) as client:
-        await client.write(location, values)
+        if args.single:
+            await write_single(client, location, values)
+        else:
+            await client.write(location, values)
+
+
+async def write_single(
+    client: AIOModbusClient, location: Location, values: list[Any]
+) -> None:
+    """Write each value with a request of its own, using function code 5 or 6."""
+    # Convert everything first, so that nothing is written if a value is invalid
+    raw: list[Any] = [location.to_raw(value) for value in values]
+    if isinstance(location, Coil):
+        for address, value in enumerate(raw, start=location.address):
+            await client.write_single_coil(address, value)
+    elif isinstance(location, Register):
+        data = [client._pack(location.fmt, [value]) for value in raw]
+        for address, value in enumerate(data, start=location.address):
+            await client.write_single_register(address, value)
 
 
 async def run_serve(args: argparse.Namespace) -> None:
+    await serve(LoggingServer(host=args.host, port=args.port), args, "Serving")
+
+
+async def run_proxy(args: argparse.Namespace) -> None:
+    host, port = args.target
+    handle_timeout = args.timeout + 10  # Leaves time to wait for other requests
+    proxy = LoggingProxy(
+        AIOModbusClient(host, port, timeout=args.timeout),
+        host=args.host,
+        port=args.port,
+        max_concurrent=args.max_concurrent,
+        handle_timeout=handle_timeout,
+        total_timeout=handle_timeout + 15,
+    )
+    await serve(proxy, args, f"Proxy for {host}:{port}")
+
+
+async def serve(server: AIOModbusServer, args: argparse.Namespace, name: str) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    async with LoggingServer(host=args.host, port=args.port) as server:
-        print(f"Serving on {args.host}:{server.port}, stop with Ctrl+C", flush=True)
+    async with server:
+        print(f"{name} on {args.host}:{server.port}, stop with Ctrl+C", flush=True)
         await asyncio.Future()
 
 
-def add_client_arguments(parser: argparse.ArgumentParser, tables: list[str]) -> None:
+def add_target_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "target", type=parse_target, help="host or host:port, the default port is 502"
     )
+    parser.add_argument(
+        "--timeout", type=parse_seconds, default=5.0, help="in seconds, default: 5"
+    )
+
+
+def add_server_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="use 0.0.0.0 to allow other computers"
+    )
+    parser.add_argument("--port", type=parse_int, default=5020, help="default: 5020")
+
+
+def add_client_arguments(parser: argparse.ArgumentParser, tables: list[str]) -> None:
+    add_target_arguments(parser)
     parser.add_argument("address", type=parse_int, help="address of the first value")
     parser.add_argument(
         "--table", choices=tables, default="holding", help="default: %(default)s"
@@ -205,9 +269,6 @@ def add_client_arguments(parser: argparse.ArgumentParser, tables: list[str]) -> 
         choices=["zero-based", "one-based", "prefix-convention"],
         default="zero-based",
         help="how addresses are numbered, default: zero-based",
-    )
-    parser.add_argument(
-        "--timeout", type=parse_seconds, default=5.0, help="in seconds, default: 5"
     )
 
 
@@ -245,6 +306,12 @@ def make_parser() -> argparse.ArgumentParser:
         type=parse_count,
         help="number of registers for str, the rest is filled with null characters",
     )
+    write.add_argument(
+        "--single",
+        action="store_true",
+        help="use function code 6 or 5 with a request for each value, for devices that"
+        " do not support 16 or 15",
+    )
     write.set_defaults(run=run_write)
 
     serve = commands.add_parser(
@@ -254,11 +321,24 @@ def make_parser() -> argparse.ArgumentParser:
         " and logs all requests. Input registers contain their own address, and"
         " discrete inputs are on for odd addresses.",
     )
-    serve.add_argument(
-        "--host", default="127.0.0.1", help="use 0.0.0.0 to allow other computers"
-    )
-    serve.add_argument("--port", type=parse_int, default=5020, help="default: 5020")
+    add_server_arguments(serve)
     serve.set_defaults(run=run_serve)
+
+    proxy = commands.add_parser(
+        "proxy",
+        help="run a server that passes requests on to a device",
+        description="Run a server that passes requests on to a device, and logs them.",
+    )
+    add_target_arguments(proxy)
+    add_server_arguments(proxy)
+    proxy.add_argument(
+        "--max-concurrent",
+        type=parse_count,
+        default=1,
+        metavar="COUNT",
+        help="how many requests the device gets at the same time, default: 1",
+    )
+    proxy.set_defaults(run=run_proxy)
     return parser
 
 
@@ -266,7 +346,7 @@ def check_arguments(
     args: argparse.Namespace, error: Callable[[str], Any]
 ) -> argparse.Namespace:
     """Refuse combinations of options that would otherwise be ignored."""
-    if args.run is run_serve:
+    if args.run in (run_serve, run_proxy):
         return args
     if args.table in ("coil", "discrete") and (args.type or args.gain != 1):
         error("--type and --gain only apply to registers")
@@ -275,6 +355,8 @@ def check_arguments(
         error(f"--gain does not apply to {args.type}")
     if args.run is run_write and args.count and args.type != "str":
         error("--count only applies to str when writing")
+    if args.run is run_write and args.single and args.type not in SINGLE:
+        error(f"--single only applies to coils and to {', '.join(SINGLE)}")
     return args
 
 

@@ -59,7 +59,8 @@ aiomb write 192.168.1.50 210 "01 23 45 67" --type bytes
 
 - For text, `--count` fills up the remaining registers with null characters. Without it, only the registers of
   the new text are written, so the end of a longer old text would remain.
-- Registers are always written with function code 16, and coils with function code 15.
+- Registers are written with function code 16, and coils with 15. If your device does not support those, add
+  `--single` to use 6 and 5. Each value is then sent in a request of its own, and only 16-bit types are possible.
 
 Values that do not fit their type are refused, but the tool does not know the limits of your device. Check its
 manual before you write to it.
@@ -73,6 +74,21 @@ aiomb serve --host 0.0.0.0 --port 5020
 The server is an [`AIOModbusDummy`](server.md#testing-without-a-device): coils and holding registers start
 empty and are lost when it stops, input registers contain their own address, and discrete inputs are on for
 odd addresses. By default only programs on the same computer can connect, `--host 0.0.0.0` also allows others.
+
+## Proxy
+
+```
+aiomb proxy 192.168.1.50 --host 0.0.0.0 --port 5020
+```
+
+This passes all requests on to a device and logs them, together with the response or error. Use it to see what
+another program does with a device, or to share a device that only accepts one connection. It has the options of
+`serve`, the `--timeout` of the device, and `--max-concurrent`. The guide on the [proxy](proxy.md) explains these,
+and how to write your own with several devices or other rules.
+
+!!! warning
+
+    With `--host 0.0.0.0`, anyone on your network can control the device through the proxy.
 
 ## In scripts
 
