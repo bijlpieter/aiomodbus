@@ -1,0 +1,74 @@
+[project]
+site_name = "aiomb"
+site_description = "A lightweight, asyncio-native Modbus TCP client and server for Python"
+repo_url = "https://github.com/bijlpieter/aiomodbus"
+repo_name = "bijlpieter/aiomodbus"
+nav = [
+  { "Home" = "index.md" },
+  { "Levels of abstraction" = "levels.md" },
+  { "Guides" = [
+    { "Client" = "guide/client.md" },
+    { "Registers" = "guide/registers.md" },
+    { "Specifications" = "guide/specifications.md" },
+    { "Pydantic" = "guide/pydantic.md" },
+    { "Server" = "guide/server.md" },
+    { "Errors" = "guide/errors.md" },
+  ] },
+  { "API reference" = [
+    { "Client" = "reference/client.md" },
+    { "Server" = "reference/server.md" },
+    { "Registers and specifications" = "reference/definitions.md" },
+    { "Decoder" = "reference/decoder.md" },
+    { "Requests and responses" = "reference/requests.md" },
+    { "Exceptions" = "reference/exceptions.md" },
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+filters = ["!^_"]
+heading_level = 2
+line_length = 80
+members_order = "source"
+merge_init_into_class = true
+separate_signature = true
+show_bases = false
+show_root_heading = true
+show_root_full_path = false
+show_signature_annotations = true
+show_source = false

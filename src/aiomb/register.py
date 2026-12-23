@@ -40,7 +40,7 @@ class Register[T]:
     Describes a value stored in one or more registers, and how it is scaled:
     `value = raw / gain + offset`.
 
-    Args:
+    Attributes:
         address: Address of the first register.
         dtype: How the value is stored.
         gain: The stored value is divided by this.
