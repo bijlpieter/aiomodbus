@@ -269,8 +269,8 @@ specifications, only the `max_gap` of the outermost one is used.
 ## Listing all fields
 
 `definitions()` returns a flat dictionary with the complete `Register`, `String`, `Bytes`, `Coil` or
-`DiscreteInput` of each field, in the order of the class. The addresses and shared settings are filled in, so you
-can use it to print a register map:
+`DiscreteInput` of each field. The addresses and shared settings are filled in, so you can use it to print a
+register map:
 
 ```py
 class Channel(Specification):
@@ -285,13 +285,16 @@ class Mixer(Specification):
 
 for name, definition in Mixer.definitions().items():
     print(definition.table, definition.address, name)
+    #> coil 10 channels.0.enabled
+    #> coil 20 channels.1.enabled
     #> holding 10 channels.0.level
     #> holding 11 channels.0.limit
-    #> coil 10 channels.0.enabled
     #> holding 20 channels.1.level
     #> holding 21 channels.1.limit
-    #> coil 20 channels.1.enabled
 ```
+
+Fields are sorted by table (discrete inputs, coils, input registers and then holding registers), and by address
+within each table.
 
 You can also read or write a single field with them:
 

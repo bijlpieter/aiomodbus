@@ -35,6 +35,9 @@ from aiomb.util import Order, check_orders
 MAX_REGISTERS = WriteMultipleRegisters.MAX_QUANTITY
 MAX_BITS = WriteMultipleCoils.MAX_QUANTITY
 
+# How definitions are sorted
+_TABLE_ORDER: tuple[Table, ...] = ("discrete", "coil", "input", "holding")
+
 
 @dataclass(frozen=True, init=False)
 class Base:
@@ -572,14 +575,21 @@ class Specification:
     @classmethod
     def definitions(cls, base: int = 0) -> dict[str, Location]:
         """
-        The complete definition of each field, such as a `Register` or `Coil`, in the
-        order of the class. They have their own address (to which `base` is added), and
-        all settings that they share with the annotated field before them.
+        The complete definition of each field, such as a `Register` or `Coil`. They have
+        their own address (to which `base` is added), and all settings that they share
+        with the annotated field before them.
+
+        These are sorted by table (discrete inputs, coils, input registers and then
+        holding registers), and by address within each table.
 
         Fields of nested specifications have dotted names, such as "meter.voltage" or
         "phases.0.voltage".
         """
-        return {item.name: _move(item.location, base) for item in cls.__layout__}
+        items = sorted(
+            cls.__layout__,
+            key=lambda i: (_TABLE_ORDER.index(i.location.table), i.start),
+        )
+        return {item.name: _move(item.location, base) for item in items}
 
     @classmethod
     def registers(cls, base: int = 0) -> dict[str, Register[Any] | Data[Any]]:

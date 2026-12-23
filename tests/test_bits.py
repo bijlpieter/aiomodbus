@@ -118,21 +118,28 @@ def test_definitions():
         speed: Annotated[float, Register(address=2, dtype="f32", gain=10, max=50)]
         limit: float
         alarm: Annotated[bool, DiscreteInput(address=3)]
+        power: Annotated[float, Register(address=9, table="input")]
+        low: Annotated[int, Register(address=0, dtype="u8")]
+        high: int
 
     class Plant(Specification):
-        units: Annotated[list[Unit], Base(0, 100)]
+        units: Annotated[list[Unit], Base(100, 0)]
 
-    # In the order of the class, with everything that fields share
+    # With everything that fields share
     limit = Register(
-        address=1104, dtype="f32", gain=10, max=50, byteorder=None, wordorder="<"
+        address=1004, dtype="f32", gain=10, max=50, byteorder=None, wordorder="<"
     )
     definitions = Plant.definitions(base=1000)
-    names = ["on", "speed", "limit", "alarm"]
-    assert list(definitions) == [f"units.{i}.{name}" for i in (0, 1) for name in names]
+    # Sorted by table and address, the second unit has the lowest addresses
+    tables = (["alarm"], ["on"], ["power"], ["low", "high", "speed", "limit"])
+    assert list(definitions) == [
+        f"units.{i}.{name}" for names in tables for i in (1, 0) for name in names
+    ]
     assert definitions["units.1.limit"] == limit
-    assert definitions["units.0.on"] == Coil(address=1001)
-    assert definitions["units.1.alarm"] == DiscreteInput(address=1103)
-    assert Plant.registers(1000) | Plant.bits(1000) == definitions
+    assert definitions["units.0.on"] == Coil(address=1101)
+    assert definitions["units.1.alarm"] == DiscreteInput(address=1003)
+    split = Plant.bits(1000) | Plant.registers(1000)
+    assert list(split.items()) == list(definitions.items())
 
 
 async def test_base_argument(dummy):
@@ -155,8 +162,9 @@ async def test_base_argument(dummy):
 
 
 def get_addresses(specification: type[Specification], name: str) -> list[int]:
-    items = specification.registers() | specification.bits()
-    return [i.address for key, i in items.items() if key.endswith(name)]
+    # In the order of the class, unlike `definitions`
+    layout = specification.__layout__
+    return [item.location.address for item in layout if item.name.endswith(name)]
 
 
 def test_nested_offsets():
