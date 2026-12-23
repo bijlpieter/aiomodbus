@@ -29,7 +29,7 @@ classifiers = [
 ]
 
 [project.urls]
-Documentation = "https://github.com/bijlpieter/aiomodbus/blob/main/docs/index.md"
+Documentation = "https://bijlpieter.github.io/aiomodbus/"
 Source = "https://github.com/bijlpieter/aiomodbus"
 Issues = "https://github.com/bijlpieter/aiomodbus/issues"
 

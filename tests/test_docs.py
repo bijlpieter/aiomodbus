@@ -25,7 +25,7 @@ DOCS = Path(__file__).parent.parent / "docs"
 PAGES = [
     DOCS.parent / "README.md",
     DOCS / "index.md",
-    DOCS / "levels.md",
+    DOCS / "overview.md",
     *sorted(set(DOCS.glob("guide/*.md")) - {DOCS / "guide" / "cli.md"}),
 ]
 
@@ -94,7 +94,7 @@ async def test_examples(page: Path):
     examples = re.findall(r"```py\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
     assert examples
 
-    server = Boiler if page.stem == "levels" else AIOModbusDummy
+    server = Boiler if page.stem == "overview" else AIOModbusDummy
     port = get_free_port()
     namespace: dict[str, Any] = {"__name__": "docs", "asyncio": asyncio}
     for source in examples:

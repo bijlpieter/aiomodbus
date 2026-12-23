@@ -63,22 +63,22 @@ aiomb read 127.0.0.1:5020 100 --type f32
 
 ## Documentation
 
-Start with the [overview](https://github.com/bijlpieter/aiomodbus/blob/main/docs/levels.md),
+Start with the [overview](https://bijlpieter.github.io/aiomodbus/overview/),
 which compares the ways to read and write values and when to use each. The guides cover the details:
 
-- [Client](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/client.md): connection, data
+- [Client](https://bijlpieter.github.io/aiomodbus/guide/client/): connection, data
   types, byte order, addressing and timeouts
-- [Registers](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/registers.md): scaling,
+- [Registers](https://bijlpieter.github.io/aiomodbus/guide/registers/): scaling,
   limits, missing values and enums
-- [Specifications](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/specifications.md):
+- [Specifications](https://bijlpieter.github.io/aiomodbus/guide/specifications/):
   describing a device as a class
-- [Server](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/server.md): your own server,
+- [Server](https://bijlpieter.github.io/aiomodbus/guide/server/): your own server,
   or one to test with
-- [Proxy](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/proxy.md): passing requests on
+- [Proxy](https://bijlpieter.github.io/aiomodbus/guide/proxy/): passing requests on
   to one or more devices
-- [Errors](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/errors.md): what can be raised,
+- [Errors](https://bijlpieter.github.io/aiomodbus/guide/errors/): what can be raised,
   and when
-- [Command line](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/cli.md): reading, writing
+- [Command line](https://bijlpieter.github.io/aiomodbus/guide/cli/): reading, writing
   and serving without code
 
 ## Development

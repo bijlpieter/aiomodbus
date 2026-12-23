@@ -1,7 +1,7 @@
 # Requests and responses
 
 This is an advanced way to use `aiomb` that gives you full control over what is sent. The methods in the
-[overview](../levels.md) create these requests for you, so you normally do not need them yourself.
+[overview](../overview.md) create these requests for you, so you normally do not need them yourself.
 
 ## When to use them
 
