@@ -6,7 +6,7 @@ A lightweight, asyncio-native Modbus TCP client and server for Python.
 - **Device specifications**: describe registers once as a class, with scaling, limits and enums.
 - **Concurrent requests** over a single connection.
 - **Configurable** byte order, word order and address offsets.
-- **Servers** by overriding a method for each type of request, or directly from a specification.
+- **Servers** that keep registers in memory, share a specification, or answer each request with your own code.
 - **A proxy** to share one or more devices, with routing by unit ID or your own rules.
 - **No dependencies** and fully type hinted.
 

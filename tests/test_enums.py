@@ -4,9 +4,10 @@ from typing import Annotated, Any
 
 import pytest
 
+from dict_server import DictServer
+
 from aiomb import (
     AIOModbusClient,
-    AIOModbusDummy,
     AIOModbusServer,
     AIOModbusSpecificationServer,
     Coil,
@@ -70,7 +71,7 @@ def connect(server: AIOModbusServer) -> AIOModbusClient:
 
 @pytest.fixture
 async def dummy():
-    server = AIOModbusDummy(port=0)
+    server = DictServer(port=0)
     async with asyncio.timeout(10), server:
         yield server
 

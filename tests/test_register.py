@@ -3,17 +3,19 @@ import struct
 
 import pytest
 
-from aiomb import AIOModbusClient, AIOModbusDummy, Register
+from dict_server import DictServer
+
+from aiomb import AIOModbusClient, Register
 
 
 @pytest.fixture
 async def server():
-    server = AIOModbusDummy(port=0)
+    server = DictServer(port=0)
     async with asyncio.timeout(10), server:
         yield server
 
 
-def connect(server: AIOModbusDummy, **kwargs) -> AIOModbusClient:
+def connect(server: DictServer, **kwargs) -> AIOModbusClient:
     return AIOModbusClient("127.0.0.1", server.port, **kwargs)
 
 

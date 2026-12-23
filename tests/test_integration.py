@@ -7,6 +7,8 @@ from contextlib import suppress
 import pytest
 
 import aiomb
+from dict_server import DictServer
+
 from aiomb.client import AIOModbusClient
 from aiomb.exception import (
     IllegalDataAddressException,
@@ -24,7 +26,7 @@ from aiomb.functions import (
     WriteSingleCoil,
     WriteSingleRegister,
 )
-from aiomb.server import AIOModbusDummy, AIOModbusServer
+from aiomb.server import AIOModbusServer
 from aiomb.util import decode
 
 HOST = "127.0.0.1"
@@ -32,7 +34,7 @@ HOST = "127.0.0.1"
 
 @pytest.fixture
 async def server():
-    server = AIOModbusDummy(port=0)
+    server = DictServer(port=0)
     async with asyncio.timeout(10), server:
         yield server
 
@@ -52,13 +54,13 @@ def test_main_classes_are_exported():
 
 
 async def test_server_context_manager_returns_server():
-    server = AIOModbusDummy(port=0)
+    server = DictServer(port=0)
     async with server as entered:
         assert entered is server
 
 
 async def test_port():
-    server = AIOModbusDummy(port=0)
+    server = DictServer(port=0)
     assert server.port == 0
     async with server:
         port = server.port
@@ -256,7 +258,7 @@ async def test_address_errors_show_the_sent_address():
 
 
 async def test_reconnects_after_server_drops_idle_client():
-    server = AIOModbusDummy(port=0, read_timeout=0.1)
+    server = DictServer(port=0, read_timeout=0.1)
     async with asyncio.timeout(5), server:
         async with AIOModbusClient(HOST, server.port) as client:
             await client.read_coils(0)

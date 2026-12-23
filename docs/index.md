@@ -10,7 +10,7 @@ A lightweight, asyncio-native Modbus TCP client and server for Python.
 - **Concurrent requests** over a single connection, matched by transaction ID.
 - **Configurable** byte order, word order and address offsets, set once on the client. Orders can also be set
   for a device or a single value.
-- **Servers** by overriding a method for each type of request, or directly from a specification.
+- **Servers** that keep registers in memory, share a specification, or answer each request with your own code.
 - **No dependencies** and fully type hinted.
 
 Function codes `1`, `2`, `3`, `4`, `5`, `6`, `15` and `16` are supported, which covers all

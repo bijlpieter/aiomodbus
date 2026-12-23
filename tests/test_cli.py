@@ -6,7 +6,9 @@ import sys
 
 import pytest
 
-from aiomb import AIOModbusClient, AIOModbusDummy, AIOModbusServer
+from dict_server import DictServer
+
+from aiomb import AIOModbusClient, AIOModbusServer
 from aiomb.cli import (
     LogFormatter,
     describe,
@@ -36,7 +38,7 @@ from aiomb.functions import (
 
 @pytest.fixture
 async def server():
-    async with asyncio.timeout(20), AIOModbusDummy(port=0) as server:
+    async with asyncio.timeout(20), DictServer(port=0) as server:
         yield server
 
 
@@ -89,13 +91,13 @@ async def test_other_tables(run, server):
 
 async def test_write_single(run, monkeypatch):
     codes = []
-    handle = AIOModbusDummy.handle
+    handle = DictServer.handle
 
     async def record(self, request, uid):
         codes.append((request.FUNCTION_CODE, request.address))
         return await handle(self, request, uid)
 
-    monkeypatch.setattr(AIOModbusDummy, "handle", record)
+    monkeypatch.setattr(DictServer, "handle", record)
     assert await run("write", 5, "--single", "--gain=10", "1.5", "2") == (0, "", "")
     assert await run("write", 7, "--single", "--type=i16", "-1") == (0, "", "")
     assert await run("write", 8, "--single", "--byteorder=little", "1") == (0, "", "")
@@ -156,7 +158,7 @@ async def test_watch_continues_after_success(server, monkeypatch, capsys):
             raise IllegalDataAddressException(request.FUNCTION_CODE)
         return request.dummy_response()
 
-    monkeypatch.setattr(AIOModbusDummy, "handle", handle)
+    monkeypatch.setattr(DictServer, "handle", handle)
     argv = ["read", f"127.0.0.1:{server.port}", "5", "--watch=0.01"]
     task = asyncio.create_task(
         run_read(make_parser().parse_args([*argv, "--type=u16"]))

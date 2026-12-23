@@ -4,11 +4,13 @@ from typing import Annotated, ClassVar
 
 import pytest
 
-from aiomb import AIOModbusClient, AIOModbusDummy, Base, Register, Specification
+from dict_server import DictServer
+
+from aiomb import AIOModbusClient, Base, Register, Specification
 from aiomb.functions import ModbusRequest, ModbusResponse
 
 
-class RecordingServer(AIOModbusDummy):
+class RecordingServer(DictServer):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.requests: list[tuple[int, range]] = []
@@ -25,7 +27,7 @@ async def server():
         yield server
 
 
-def connect(server: AIOModbusDummy, **kwargs) -> AIOModbusClient:
+def connect(server: DictServer, **kwargs) -> AIOModbusClient:
     return AIOModbusClient("127.0.0.1", server.port, **kwargs)
 
 

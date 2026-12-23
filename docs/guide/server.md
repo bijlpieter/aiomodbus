@@ -1,5 +1,112 @@
 # Server
 
+There are several ways to make a server:
+
+| You want to | Use |
+| ----------- | --- |
+| Share registers and coils, without dealing with Modbus | [`AIOModbusMemoryServer`](#keeping-values-in-memory) |
+| Share the values of a class that describes the device | [`AIOModbusSpecificationServer`](#serving-a-specification) |
+| Answer each request yourself, for example from a database | [`AIOModbusServer`](#answering-requests-yourself) |
+| Pass requests on to other devices | [`AIOModbusProxy`](proxy.md) |
+| Have something to test a client with | [`AIOModbusDummy`](#testing-without-a-device) |
+
+## Keeping values in memory
+
+`AIOModbusMemoryServer` keeps all registers and coils in memory. Clients can read and write them, and so can your
+own code:
+
+```py
+import asyncio
+
+from aiomb import AIOModbusMemoryServer
+
+
+async def main():
+    server = AIOModbusMemoryServer(
+        port=5020,
+        holding=range(0, 100),
+        input=[range(0, 20), range(100, 110)],
+        coils=range(0, 8),
+    )
+    server.holding.write_f32(10, 20.0)  # a setpoint
+    async with server:
+        while True:
+            setpoint = server.holding.read_f32(10)  # may be changed by a client
+            server.input.write_f32(0, setpoint - 0.5)
+            server.coils[0] = setpoint > 25
+            await asyncio.sleep(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+There is a memory for each table: `holding`, `input`, `coils` and `discrete`. You can change all of them, clients
+can only write to `holding` and `coils`.
+
+```py
+from aiomb import Register
+
+server = AIOModbusMemoryServer()
+
+# Registers have the methods of the client, but you do not await them
+server.input.write_f32(0, 21.5)
+server.input.write_i16s(2, [-5, 7, 12])
+print(server.input.read_i16s(2, count=3))  #> (-5, 7, 12)
+
+# A single unsigned register
+server.holding[5] = 215
+print(server.holding[5])  #> 215
+
+# With scaling and limits
+SETPOINT = Register(address=5, gain=10, max=80)
+print(server.holding.read(SETPOINT))  #> 21.5
+server.holding.write(SETPOINT, 90)  # raises ValueError
+
+# The bytes of register 5, as they are sent
+print(bytes(server.holding.data[10:12]).hex(" "))  #> 00 d7
+
+# Coils and discrete inputs work like a list
+server.coils[3] = True
+server.discrete[0:4] = [True, False, True, True]
+print(server.discrete[2:4])  #> [True, True]
+```
+
+- **Ranges** limit what clients can use, other addresses raise an `IllegalDataAddressException`. If you give the
+  ranges of any table, clients cannot use the tables without ranges. If you give none at all, they can use
+  everything. Your own code can always use all addresses.
+- **`byteorder`, `wordorder` and `addressing`** work as in the [client](client.md#byte-and-word-order). The
+  `addressing` also applies to the ranges.
+- **Values that belong together** should be written without an `await` in between. A client never sees a part of
+  them then, if it reads them with one request. The memory is not meant to be changed from other threads.
+- Everything starts at `0` or `False`, and is lost when your program stops. All unit IDs share the same memory.
+
+### Responding to writes
+
+Override `on_write_registers` or `on_write_coils` to do something when a client writes, or to refuse it:
+
+```py
+from aiomb.exception import IllegalDataValueException
+from aiomb.memory import RegisterMemory
+
+
+class Thermostat(AIOModbusMemoryServer):
+    async def on_write_registers(
+        self, addresses: range, new: RegisterMemory, uid: int
+    ) -> None:
+        if new.read_f32(10) > 80:
+            raise IllegalDataValueException()
+        if 10 in addresses:
+            old = self.holding.read_f32(10)
+            print(f"Setpoint changes from {old} to {new.read_f32(10)}")
+```
+
+These are called just before the values are stored. `new` is a copy of the memory that already has the new
+values, while `self.holding` still has the old ones. If you raise a [Modbus exception](errors.md), nothing is
+stored and the client gets that error.
+
+## Answering requests yourself
+
 Subclass `AIOModbusServer`, and override the methods for the requests that you want to support:
 
 ```py
@@ -220,10 +327,9 @@ code sets a value that does not fit its register or is outside of its limits, cl
 
 ## Testing without a device
 
-`AIOModbusDummy` stores coils and holding registers in memory, in its `coils` and
-`registers` dictionaries. Unset values read as `False` or `0`. Input registers return their
-own address, and discrete inputs are `True` for odd addresses. You can override its methods, for example to
-return more realistic values.
+`AIOModbusDummy` is an [`AIOModbusMemoryServer`](#keeping-values-in-memory) that already has some values. Input
+registers contain their own address, and discrete inputs are `True` for odd addresses. Holding registers and coils
+start at `0` and `False`. Change `holding`, `input`, `coils` and `discrete` to get other values.
 
 ## Logging
 

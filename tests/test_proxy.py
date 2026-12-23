@@ -4,7 +4,9 @@ from typing import Any
 
 import pytest
 
-from aiomb import AIOModbusClient, AIOModbusDummy, AIOModbusProxy, AIOModbusServer
+from dict_server import DictServer
+
+from aiomb import AIOModbusClient, AIOModbusProxy, AIOModbusServer
 from aiomb.exception import (
     GatewayPathUnavailableException,
     GatewayTargetDeviceFailedToRespondException,
@@ -27,7 +29,7 @@ def connect(server: AIOModbusServer, **kwargs: Any) -> AIOModbusClient:
     return AIOModbusClient(HOST, server.port, **kwargs)
 
 
-class Device(AIOModbusDummy):
+class Device(DictServer):
     """Records the unit IDs of requests, and can be slow or return an error."""
 
     def __init__(self, delay: float = 0, error: ModbusException | None = None):

@@ -27,6 +27,7 @@ from aiomb.functions import (
     WriteSingleRegister,
 )
 from aiomb.mbap import MBAPHeader
+from aiomb.memory import SIZE, BitMemory, Ranges, RegisterMemory
 from aiomb.register import (
     Bit,
     BitTable,
@@ -390,50 +391,159 @@ class AIOModbusServer:
             await asyncio.Future()
 
 
-class AIOModbusDummy(AIOModbusServer):
+class AIOModbusMemoryServer(AIOModbusServer):
     """
-    A server for testing, that stores coils and holding registers in memory.
+    A server that keeps all values in memory. Clients read and write the memory, and so
+    can you, with `holding`, `input`, `coils` and `discrete`. For example,
+    `server.input.write_f32(0, 21.5)` or `server.coils[3] = True`.
 
-    Values that are not set read as False or 0. Input registers return their own address
-    and discrete inputs are True for odd addresses.
+    By default clients can use all addresses. If you give the ranges of any table, only
+    those are available, and the tables without ranges are not. Other addresses raise an
+    `IllegalDataAddressException`. You can always use all of them yourself.
+
+    Override `on_write_registers` or `on_write_coils` to respond to writes.
+
+    Args:
+        host: Interface to listen on, use "0.0.0.0" for all IPv4 interfaces.
+        port: TCP port to listen on, use 0 to pick a free one (see the `port` property).
+        holding: The addresses of holding registers that clients can use, as one or more
+            ranges.
+        input: The same for input registers.
+        coils: The same for coils.
+        discrete: The same for discrete inputs.
+        byteorder: Order of the bytes within values, as in the client.
+        wordorder: Order of the registers within values, as in the client.
+        addressing: How you number addresses, as in the client. Also applies to the
+            ranges.
+        total_timeout: Seconds for a whole request, including waiting for it.
+        read_timeout: Seconds to wait for a request, so idle clients are disconnected
+            after this.
+        handle_timeout: Seconds that handling a request may take.
+        write_timeout: Seconds that sending the response may take.
     """
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.coils: dict[int, bool] = {}
-        self.registers: dict[int, int] = {}
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 502,
+        *,
+        holding: Ranges | None = None,
+        input: Ranges | None = None,
+        coils: Ranges | None = None,
+        discrete: Ranges | None = None,
+        byteorder: Order = ">",
+        wordorder: Order = ">",
+        addressing: Addressing = "zero-based",
+        total_timeout: float = 20.0,
+        read_timeout: float = 10.0,
+        handle_timeout: float = 10.0,
+        write_timeout: float = 10.0,
+    ):
+        super().__init__(
+            host, port, total_timeout, read_timeout, handle_timeout, write_timeout
+        )
+        if any(ranges is not None for ranges in (holding, input, coils, discrete)):
+            holding = () if holding is None else holding
+            input = () if input is None else input
+            coils = () if coils is None else coils
+            discrete = () if discrete is None else discrete
+        coil_offset, discrete_offset, holding_offset, input_offset = get_offsets(
+            addressing
+        )
+        self.holding = RegisterMemory(
+            holding,
+            table="holding",
+            offset=holding_offset,
+            byteorder=byteorder,
+            wordorder=wordorder,
+        )
+        self.input = RegisterMemory(
+            input,
+            table="input",
+            offset=input_offset,
+            byteorder=byteorder,
+            wordorder=wordorder,
+        )
+        self.coils = BitMemory(coils, table="coil", offset=coil_offset)
+        self.discrete = BitMemory(discrete, table="discrete", offset=discrete_offset)
+
+    async def on_write_registers(
+        self, addresses: range, new: RegisterMemory, uid: int
+    ) -> None:
+        """
+        Override this method to respond to writes of holding registers. It is called
+        just before the values are stored: `new` is a copy of `holding` that already has
+        them, so you can compare both. Changes to `new` are ignored.
+
+        Raise a `ModbusException` to refuse the write, in which case nothing is stored.
+        """
+
+    async def on_write_coils(self, addresses: range, new: BitMemory, uid: int) -> None:
+        """The same as `on_write_registers`, for writes of coils."""
+
+    def _check_open(
+        self, memory: RegisterMemory | BitMemory, address: int, quantity: int
+    ) -> None:
+        if not memory._is_open(address, quantity):
+            raise IllegalDataAddressException()
 
     async def read_coils_request(
         self, address: int, quantity: int, uid: int
     ) -> list[bool]:
-        return [self.coils.get(address + i, False) for i in range(quantity)]
+        self._check_open(self.coils, address, quantity)
+        return self.coils._load(address, quantity)
 
     async def read_discrete_inputs_request(
         self, address: int, quantity: int, uid: int
     ) -> list[bool]:
-        return [bool((address + i) & 1) for i in range(quantity)]
+        self._check_open(self.discrete, address, quantity)
+        return self.discrete._load(address, quantity)
 
     async def read_holding_registers_request(
         self, address: int, quantity: int, uid: int
     ) -> bytes:
-        values = [self.registers.get(address + i, 0) for i in range(quantity)]
-        return struct.pack(f">{quantity}H", *values)
+        self._check_open(self.holding, address, quantity)
+        return self.holding._load(address, quantity)
 
     async def read_input_registers_request(
         self, address: int, quantity: int, uid: int
     ) -> bytes:
-        return struct.pack(f">{quantity}H", *range(address, address + quantity))
+        self._check_open(self.input, address, quantity)
+        return self.input._load(address, quantity)
 
     async def write_multiple_coils_request(
         self, address: int, values: list[bool], uid: int
     ) -> None:
-        self.coils.update(enumerate(values, start=address))
+        self._check_open(self.coils, address, len(values))
+        new = self.coils._copy()
+        new._store(address, values)
+        start = address + self.coils._offset
+        await self.on_write_coils(range(start, start + len(values)), new, uid)
+        self.coils._store(address, values)
 
     async def write_multiple_registers_request(
         self, address: int, values: bytes, uid: int
     ) -> None:
-        registers = struct.unpack(f">{len(values) // 2}H", values)
-        self.registers.update(enumerate(registers, start=address))
+        quantity = len(values) // 2
+        self._check_open(self.holding, address, quantity)
+        new = self.holding._copy()
+        new._store(address, values)
+        start = address + self.holding._offset
+        await self.on_write_registers(range(start, start + quantity), new, uid)
+        self.holding._store(address, values)
+
+
+class AIOModbusDummy(AIOModbusMemoryServer):
+    """
+    An `AIOModbusMemoryServer` for testing, that already has some values: input
+    registers contain their own address, and discrete inputs are True for odd addresses.
+    Coils and holding registers start as False and 0.
+    """
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 502, **kwargs: Any):
+        super().__init__(host, port, **kwargs)
+        self.input.data[:] = struct.pack(f">{SIZE}H", *range(SIZE))
+        self.discrete[:] = [False, True] * (SIZE // 2)
 
 
 class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):

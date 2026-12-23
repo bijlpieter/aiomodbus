@@ -178,7 +178,7 @@ async def test_override_a_method_of_the_dummy():
         await client.write_single_coil(1, True)
         assert await client.read_u16s(0, 3) == (0, 258, 0)
         assert (await client.read_coils(0, 3)).values == [False, True, False]
-        assert server.registers == {1: 258} and server.coils == {1: True}
+        assert server.holding[1] == 258 and server.coils[1]
 
 
 def test_unimplemented_is_refused_if_it_has_no_effect():

@@ -137,7 +137,8 @@ async def test_types_and_word_order(wordorder, word_order, dtype, datatype, valu
         registers = AsyncModbusTcpClient.convert_to_registers(
             value, datatype, word_order=word_order
         )
-        assert list(server.registers.values()) == registers
+        stored = [server.holding[i] for i in range(len(registers))]
+        assert stored == registers
 
 
 class Phase(Specification):
@@ -197,7 +198,7 @@ async def test_server_all_functions():
             response = await client.read_holding_registers(0, count=123)
             assert response.registers == registers
             assert not (await client.write_register(0, 0xABCD)).isError()
-            assert server.registers[0] == 0xABCD
+            assert server.holding[0] == 0xABCD
             response = await client.read_input_registers(300, count=2)
             assert response.registers == [300, 301]
         finally:

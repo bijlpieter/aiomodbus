@@ -6,9 +6,10 @@ from typing import Annotated, Any
 
 import pytest
 
+from dict_server import DictServer
+
 from aiomb import (
     AIOModbusClient,
-    AIOModbusDummy,
     AIOModbusSpecificationServer,
     Base,
     Bytes,
@@ -30,7 +31,7 @@ STORED = {
 
 @pytest.fixture
 async def dummy():
-    async with AIOModbusDummy(port=0) as server:
+    async with DictServer(port=0) as server:
         yield server
 
 
@@ -38,7 +39,7 @@ def connect(server, **kwargs) -> AIOModbusClient:
     return AIOModbusClient("127.0.0.1", server.port, timeout=5, **kwargs)
 
 
-def stored(server: AIOModbusDummy, address: int, quantity: int = 2) -> str:
+def stored(server: DictServer, address: int, quantity: int = 2) -> str:
     values = [server.registers[address + i] for i in range(quantity)]
     return struct.pack(f">{quantity}H", *values).hex()
 

@@ -5,9 +5,10 @@ from typing import Annotated, Any
 
 import pytest
 
+from dict_server import DictServer
+
 from aiomb import (
     AIOModbusClient,
-    AIOModbusDummy,
     AIOModbusServer,
     AIOModbusSpecificationServer,
     Base,
@@ -48,7 +49,7 @@ def make_pump(**changes: Any) -> Pump:
     return Pump(**values | changes)
 
 
-class RecordingDummy(AIOModbusDummy):
+class RecordingDummy(DictServer):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.requests: list[tuple[int, range]] = []
