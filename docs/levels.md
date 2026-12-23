@@ -40,7 +40,7 @@ print(await client.read_u16s(address=20, count=3))  #> (195, 200, 210)
 
 # Coils
 await client.write_single_coil(address=0, value=True)
-print(await client.read_bits(address=0))  #> [True]
+print(await client.read_bit(address=0))  #> True
 ```
 
 ### 2. Specifications
@@ -113,7 +113,7 @@ If you need full control over what is sent, you can also create the
 | An input register | `read_u16(0, table="input")` | `Register(address=0, table="input")` |
 | Text or bytes | `read_str(0, quantity=8)`, `read_bytes(0, quantity=3)` | `String(address=0, quantity=8)`, `Bytes(address=0, quantity=3)` |
 | Bits of a register | `read_register_bits(0)` | A `Flag` as [enum](guide/registers.md#enums) |
-| A coil or discrete input | `read_bits(0)`, `read_bits(0, table="discrete")` | `Coil(address=0)`, `DiscreteInput(address=0)` |
+| A coil or discrete input | `read_bit(0)`, `read_bit(0, table="discrete")` | `Coil(address=0)`, `DiscreteInput(address=0)` |
 | Values of different types at once | Several requests | A [specification](guide/specifications.md) |
 
 To read a value without writing any code, use the [command line](guide/cli.md).

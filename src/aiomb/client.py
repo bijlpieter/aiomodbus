@@ -425,22 +425,29 @@ class AIOModbusClient:
             data = swap_bytes(data)
         return data.decode(encoding, errors).rstrip("\0")
 
+    async def read_bit(
+        self, address: int, *, uid: int | None = None, table: BitTable = "coil"
+    ) -> bool:
+        """Read the value of a coil, or a discrete input with `table="discrete"`."""
+        return (await self.read_bits(address, 1, uid=uid, table=table))[0]
+
     async def read_bits(
         self,
         address: int,
-        quantity: int = 1,
+        count: int,
         *,
         uid: int | None = None,
         table: BitTable = "coil",
     ) -> list[bool]:
         """
-        Read the values of 1 to 2000 coils, or of discrete inputs with
-        `table="discrete"`. For the bits inside of registers, use `read_register_bits`.
+        Read the values of `count` consecutive coils, or of discrete inputs with
+        `table="discrete"`. One request reads at most 2000. For the bits
+        inside of registers, use `read_register_bits`.
         """
         if table == "coil":
-            return (await self.read_coils(address, quantity, uid=uid)).values
+            return (await self.read_coils(address, count, uid=uid)).values
         if table == "discrete":
-            return (await self.read_discrete_inputs(address, quantity, uid=uid)).values
+            return (await self.read_discrete_inputs(address, count, uid=uid)).values
         raise ValueError(f"Unknown table: {table!r}")
 
     async def read_register_bits(

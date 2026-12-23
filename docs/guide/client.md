@@ -70,11 +70,13 @@ To read values of different types with one request, describe them in a
 
 ### Coils and discrete inputs
 
-`read_bits` returns the values of 1 or more coils as a `list[bool]`. Pass `table="discrete"` for discrete inputs:
+`read_bit` returns the value of one coil, and `read_bits` a `list[bool]` of up to 2000. Pass `table="discrete"` for
+discrete inputs:
 
 ```py
-print(await client.read_bits(address=75, quantity=3))  #> [False, False, False]
-print(await client.read_bits(address=75, table="discrete"))  #> [True]
+print(await client.read_bit(address=75))  #> False
+print(await client.read_bits(address=75, count=3))  #> [False, False, False]
+print(await client.read_bit(address=75, table="discrete"))  #> True
 ```
 
 ### Text, bytes and bits of registers

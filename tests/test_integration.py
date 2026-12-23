@@ -227,12 +227,14 @@ async def test_read_bits(server):
     async with AIOModbusClient(HOST, server.port, addressing=(1, 11, 0, 0)) as client:
         await client.write_multiple_coils(1, [True, False, True])
         assert await client.read_bits(1, 3) == [True, False, True]
-        assert await client.read_bits(3) == [True]
+        assert await client.read_bit(2) is False
+        assert await client.read_bit(3) is True
         # Discrete inputs are True for odd addresses
         assert await client.read_bits(11, 3, table="discrete") == [False, True, False]
+        assert await client.read_bit(12, table="discrete") is True
         for table in ("holding", "coils"):
             with pytest.raises(ValueError, match=f"Unknown table: '{table}'"):
-                await client.read_bits(1, table=table)  # type: ignore
+                await client.read_bit(1, table=table)  # type: ignore
 
 
 async def test_last_address_is_usable(server):
