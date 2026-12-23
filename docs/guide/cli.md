@@ -45,6 +45,12 @@ aiomb read 192.168.1.50 0 --watch 2                  # repeat every 2 seconds
 `--type bits` shows the bits of each register, with bit 0 on the right. If you do not know how a device
 stores its values, try a few types and word orders until the value makes sense.
 
+`--watch` continues after an error, such as a lost connection. It only stops if the first request is invalid, for
+example because the address does not exist.
+
+With `prefix-convention`, the prefix is part of the address. The first input register is 30001, and the first
+holding register 40001.
+
 ## Writing
 
 Add one or more values after the address. The options are the same, except for `--watch`:

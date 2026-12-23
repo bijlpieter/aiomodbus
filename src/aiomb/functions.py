@@ -18,6 +18,16 @@ from aiomb.exception import (
 from aiomb.util import PrettyRepr, pack_bits, subclasses, unpack_bits
 
 
+def _check_addresses(function_code: int, address: int, quantity: int = 1) -> None:
+    """Raise an error that shows the first address that does not exist."""
+    last = address + quantity - 1
+    if not (0 <= address and last <= 0xFFFF):
+        invalid = address if not (0 <= address <= 0xFFFF) else 0x10000
+        raise IllegalDataAddressException(
+            function_code, f"Address {invalid} is out of range, should be 0 to 65535"
+        )
+
+
 class ModbusResponse(PrettyRepr):
     """Base class of all responses."""
 
@@ -278,16 +288,10 @@ class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R])
     def __init__(self, address: int, quantity: int) -> None:
         if not (1 <= quantity <= self.MAX_QUANTITY):
             raise IllegalDataValueException(
-                self.FUNCTION_CODE, f"not (1 <= quantity <= {self.MAX_QUANTITY})"
+                self.FUNCTION_CODE,
+                f"Invalid quantity {quantity}, should be 1 to {self.MAX_QUANTITY}",
             )
-        if not (0 <= address <= 0xFFFF):
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
-            )
-        if address + quantity > 0x10000:
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "address + quantity > 0x10000"
-            )
+        _check_addresses(self.FUNCTION_CODE, address, quantity)
 
         self.address = address
         self.quantity = quantity
@@ -429,10 +433,7 @@ class WriteSingleCoil(WriteRequest[WriteSingleCoilResponse]):
     SET_COIL_VALUE = 0xFF00
 
     def __init__(self, address: int, value: bool) -> None:
-        if not (0 <= address <= 0xFFFF):
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
-            )
+        _check_addresses(self.FUNCTION_CODE, address)
         self.address = address
         self.value = value
 
@@ -462,10 +463,7 @@ class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
     RESPONSE = WriteSingleRegisterResponse
 
     def __init__(self, address: int, value: bytes) -> None:
-        if not (0 <= address <= 0xFFFF):
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
-            )
+        _check_addresses(self.FUNCTION_CODE, address)
         if len(value) != 2:
             raise IllegalDataValueException(self.FUNCTION_CODE, "len(value) != 2")
         self.address = address
@@ -499,16 +497,9 @@ class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
         quantity = len(values)
         if not (1 <= quantity <= 0x07B0):
             raise IllegalDataValueException(
-                self.FUNCTION_CODE, "not (1 <= quantity <= 0x07B0)"
+                self.FUNCTION_CODE, f"Invalid quantity {quantity}, should be 1 to 1968"
             )
-        if not (0 <= address <= 0xFFFF):
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
-            )
-        if address + quantity > 0x10000:
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "address + quantity > 0x10000"
-            )
+        _check_addresses(self.FUNCTION_CODE, address, quantity)
 
         self.address = address
         self.values = values
@@ -568,16 +559,9 @@ class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
         quantity, remainder = divmod(len(values), 2)
         if not (1 <= quantity <= 0x007B):
             raise IllegalDataValueException(
-                self.FUNCTION_CODE, "not (1 <= quantity <= 0x007B)"
+                self.FUNCTION_CODE, f"Invalid quantity {quantity}, should be 1 to 123"
             )
-        if not (0 <= address <= 0xFFFF):
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
-            )
-        if address + quantity > 0x10000:
-            raise IllegalDataAddressException(
-                self.FUNCTION_CODE, "address + quantity > 0x10000"
-            )
+        _check_addresses(self.FUNCTION_CODE, address, quantity)
         if remainder != 0:
             raise IllegalDataValueException(self.FUNCTION_CODE, "len(values) % 2 != 0")
 

@@ -11,7 +11,13 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from aiomb.client import AIOModbusClient
-from aiomb.exception import AIOMBResponseException, ModbusException
+from aiomb.exception import (
+    AIOMBResponseException,
+    IllegalDataAddressException,
+    IllegalDataValueException,
+    IllegalFunctionException,
+    ModbusException,
+)
 from aiomb.functions import (
     ModbusRequest,
     ModbusResponse,
@@ -48,6 +54,11 @@ ACTIONS = {
 }
 DIM, RED, YELLOW = "2", "31", "33"  # ANSI codes
 MAX_LOGGED = 16
+INVALID_REQUEST = (
+    IllegalFunctionException,
+    IllegalDataAddressException,
+    IllegalDataValueException,
+)
 
 
 class LogFormatter(logging.Formatter):
@@ -265,11 +276,15 @@ async def run_read(args: argparse.Namespace) -> None:
         if args.watch is None:
             await read_once(client, args)
             return
+        succeeded = False
         while True:
             try:
                 await read_once(client, args)
+                succeeded = True
             except (AIOMBResponseException, OSError, EOFError) as e:
-                print_error(e, args)  # It may work again the next time
+                if isinstance(e, INVALID_REQUEST) and not succeeded:
+                    raise  # Will not work the next time either
+                print_error(e, args)
             await asyncio.sleep(args.watch)
 
 

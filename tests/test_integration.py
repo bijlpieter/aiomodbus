@@ -239,6 +239,22 @@ async def test_last_address_is_usable(server):
             await client.read_coils(0xFFFF, 2)
 
 
+async def test_address_errors_show_the_sent_address():
+    """Requests are refused before connecting, so this does not need a server."""
+    client = AIOModbusClient("127.0.0.1", 1, addressing="prefix-convention")
+    message = r"Address -40000 is .* \(holding registers start at 40001 .* so 1 is sent"
+    with pytest.raises(IllegalDataAddressException, match=message):
+        await client.read_u16(1)
+    with pytest.raises(IllegalDataAddressException, match=message):
+        await client.write_u16s(1, 5)
+    with pytest.raises(IllegalDataAddressException, match=r"^Address 65536 is .*coils"):
+        await client.write_multiple_coils(0x10000, [True, False])
+
+    client = AIOModbusClient("127.0.0.1", 1)
+    with pytest.raises(IllegalDataAddressException, match="should be 0 to 65535$"):
+        await client.read_u16(-1)
+
+
 async def test_reconnects_after_server_drops_idle_client():
     server = AIOModbusDummy(port=0, read_timeout=0.1)
     async with asyncio.timeout(5), server:

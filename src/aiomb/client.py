@@ -2,11 +2,11 @@
 
 import asyncio
 import struct
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from typing import Any, Literal, Self, overload
 
-from aiomb.exception import ServerResponseError
+from aiomb.exception import IllegalDataAddressException, ServerResponseError
 from aiomb.functions import (
     ModbusRequest,
     ModbusResponse,
@@ -166,6 +166,38 @@ class Connection:
             await self._writer.wait_closed()
 
 
+# By function code
+_TABLES = {
+    1: "coils",
+    2: "discrete inputs",
+    3: "holding registers",
+    4: "input registers",
+    5: "coils",
+    6: "holding registers",
+    15: "coils",
+    16: "holding registers",
+}
+
+
+def _create_request[T, R: ModbusRequest[Any]](
+    cls: Callable[[int, T], R], address: int, offset: int, data: T
+) -> R:
+    """
+    Create a request for an address of the user, `data` is its quantity or its values.
+    """
+    try:
+        return cls(address - offset, data)
+    except IllegalDataAddressException as e:
+        if offset == 0:
+            raise
+        # The user does not know the address in the message, so explain it
+        message = (
+            f"{e} ({_TABLES[e.fc()]} start at {offset} with this addressing,"
+            f" so {address} is sent as {address - offset})"
+        )
+        raise IllegalDataAddressException(e.fc(), message) from None
+
+
 class AIOModbusClient:
     """
     A Modbus TCP client, for use as `async with AIOModbusClient(host) as client`.
@@ -255,10 +287,11 @@ class AIOModbusClient:
         self,
         r: type[ReadRequest[R]],
         address: int,
-        quantity: int = 1,
-        uid: int | None = None,
+        offset: int,
+        quantity: int,
+        uid: int | None,
     ) -> R:
-        request = r(address, quantity)
+        request = _create_request(r, address, offset, quantity)
         return await self.request(request, uid=uid)
 
     async def read_coils(
@@ -266,7 +299,7 @@ class AIOModbusClient:
     ) -> ReadCoilsResponse:
         """Read 1 to 2000 coils (function code 1), see `values` of the response."""
         return await self._read_request(
-            ReadCoils, address - self.coil_offset, quantity, uid
+            ReadCoils, address, self.coil_offset, quantity, uid
         )
 
     async def read_discrete_inputs(
@@ -276,7 +309,7 @@ class AIOModbusClient:
         Read 1 to 2000 discrete inputs (function code 2), see `values` of the response.
         """
         return await self._read_request(
-            ReadDiscreteInputs, address - self.di_offset, quantity, uid
+            ReadDiscreteInputs, address, self.di_offset, quantity, uid
         )
 
     async def read_holding_registers(
@@ -287,7 +320,7 @@ class AIOModbusClient:
         the response. Methods such as `read_f32` convert them for you.
         """
         return await self._read_request(
-            ReadHoldingRegisters, address - self.holding_offset, quantity, uid
+            ReadHoldingRegisters, address, self.holding_offset, quantity, uid
         )
 
     async def read_input_registers(
@@ -298,7 +331,7 @@ class AIOModbusClient:
         response. Use `table="input"` of methods such as `read_f32` to convert them.
         """
         return await self._read_request(
-            ReadInputRegisters, address - self.input_offset, quantity, uid
+            ReadInputRegisters, address, self.input_offset, quantity, uid
         )
 
     async def _read_registers(
@@ -594,7 +627,7 @@ class AIOModbusClient:
         self, address: int, value: bool, uid: int | None = None
     ) -> WriteSingleCoilResponse:
         """Write one coil (function code 5)."""
-        request = WriteSingleCoil(address - self.coil_offset, value)
+        request = _create_request(WriteSingleCoil, address, self.coil_offset, value)
         return await self.request(request, uid=uid)
 
     async def write_single_register(
@@ -612,14 +645,16 @@ class AIOModbusClient:
         elif isinstance(value, float):
             value = struct.pack(f"{self.byteorder}e", value)
 
-        request = WriteSingleRegister(address - self.holding_offset, value)
+        request = _create_request(
+            WriteSingleRegister, address, self.holding_offset, value
+        )
         return await self.request(request, uid=uid)
 
     async def write_multiple_coils(
         self, address: int, values: list[bool], uid: int | None = None
     ) -> WriteMultipleCoilsResponse:
         """Write 1 to 1968 coils (function code 15)."""
-        request = WriteMultipleCoils(address - self.coil_offset, values)
+        request = _create_request(WriteMultipleCoils, address, self.coil_offset, values)
         return await self.request(request, uid=uid)
 
     async def write_multiple_registers(
@@ -629,7 +664,9 @@ class AIOModbusClient:
         Write 1 to 123 holding registers (function code 16). The bytes are sent as is,
         so `byteorder` and `wordorder` do not apply.
         """
-        request = WriteMultipleRegisters(address - self.holding_offset, values)
+        request = _create_request(
+            WriteMultipleRegisters, address, self.holding_offset, values
+        )
         return await self.request(request, uid=uid)
 
     def _pack(self, fmt: str, data: Sequence[Any]) -> bytes:
@@ -646,7 +683,9 @@ class AIOModbusClient:
         """
         data = [data] if not isinstance(data, Sequence) else data
         values = self._pack(f"{len(data)}{dtype}", data)
-        request = WriteMultipleRegisters(address - self.holding_offset, values)
+        request = _create_request(
+            WriteMultipleRegisters, address, self.holding_offset, values
+        )
         return await self.request(request, uid=uid)
 
     async def write_i8s(

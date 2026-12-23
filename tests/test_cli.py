@@ -15,6 +15,7 @@ from aiomb.cli import (
     make_parser,
     parse_target,
     run_proxy,
+    run_read,
 )
 from aiomb.exception import (
     GatewayPathUnavailableException,
@@ -126,7 +127,13 @@ async def test_defaults_bits_and_padding(run, server):
         (["write", "--type=str", "--count=1", "abc"], "too long"),
         (["write", "--type=f32", "1e40"], "does not fit in f32"),
         (["write", "--table=coil", "2"], "Not a coil value"),
-        (["read", "--count=126"], "quantity"),
+        (["read", "--count=126"], "Invalid quantity 126, should be 1 to 125"),
+        (["read", "--count=126", "--watch=1"], "Invalid quantity 126"),
+        (
+            ["read", "--addressing=prefix-convention", "--table=input", "--watch=1"],
+            "Address -30001 is out of range, should be 0 to 65535 (input registers"
+            " start at 30001 with this addressing, so 0 is sent as -30001)",
+        ),
     ],
 )
 async def test_errors(run, server, args, message):
@@ -134,6 +141,33 @@ async def test_errors(run, server, args, message):
     assert (code, out) == (1, "")
     assert err.startswith("Error: ") and message in err
     assert not server.registers and not server.coils
+
+
+async def test_watch_continues_after_success(server, monkeypatch, capsys):
+    """An error that only occurs later can be temporary."""
+    count = 0
+
+    async def handle(self, request, uid):
+        nonlocal count
+        count += 1
+        if count == 2:
+            raise IllegalDataAddressException(request.FUNCTION_CODE)
+        return request.dummy_response()
+
+    monkeypatch.setattr(AIOModbusDummy, "handle", handle)
+    argv = ["read", f"127.0.0.1:{server.port}", "5", "--watch=0.01"]
+    task = asyncio.create_task(
+        run_read(make_parser().parse_args([*argv, "--type=u16"]))
+    )
+    while count < 4:
+        await asyncio.sleep(0.01)
+    assert not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    out, err = capsys.readouterr()
+    assert out.startswith("5: 5\n5: 5\n")
+    assert err.count("Error: IllegalDataAddress") == 1
 
 
 async def test_connection_errors(capsys):
