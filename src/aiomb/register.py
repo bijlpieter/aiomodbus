@@ -1,5 +1,6 @@
-"""Definitions of single registers, coils and discrete inputs."""
+"""Definitions of single values: registers, text, bytes, coils and discrete inputs."""
 
+import codecs
 import math
 import struct
 from collections.abc import Collection
@@ -304,6 +305,124 @@ class Register[T]:
 
 
 @dataclass(frozen=True, kw_only=True)
+class Data[T]:
+    """Base class of `String` and `Bytes`, which take up a fixed number of registers."""
+
+    python_type: ClassVar[type]
+    # The size of an address, in bytes
+    UNIT: ClassVar[int] = 2
+    # The most registers that fit in a write request
+    MAX_QUANTITY: ClassVar[int] = 123
+
+    address: int
+    quantity: int
+    table: RegisterTable = "holding"
+
+    def __post_init__(self) -> None:
+        if self.table not in ("holding", "input"):
+            raise ValueError(f"Unknown table: {self.table!r}")
+        if not (1 <= self.quantity <= self.MAX_QUANTITY):
+            raise ValueError(f"Quantity must be between 1 and {self.MAX_QUANTITY}")
+
+    @property
+    def fmt(self) -> str:
+        """The struct format of a single value."""
+        return f"{self.size}s"
+
+    @property
+    def size(self) -> int:
+        """The size of a single value, in bytes."""
+        return self.quantity * 2
+
+    def from_raw(self, raw: bytes) -> T:
+        """Convert stored bytes to a value. This does not raise if they are invalid."""
+        raise NotImplementedError
+
+    def to_raw(self, value: T) -> bytes:
+        """
+        Convert a value to the bytes to store. Raises a `ValueError` if it does not fit.
+        """
+        raise NotImplementedError
+
+    def check_raw(self, raw: bytes) -> None:
+        """Raises a `ValueError` if stored bytes are invalid."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class String(Data[str]):
+    """
+    Describes text stored in registers, which hold 2 bytes each. The byte and word order
+    do not apply.
+
+    Shorter text is filled up with null characters, which are removed when reading.
+    Bytes that are not valid text are read as "\ufffd", which cannot be written.
+
+    Attributes:
+        address: Address of the first register.
+        quantity: The number of registers, 1 to 123.
+        table: Either "holding", or "input" for read-only input registers.
+        encoding: How the text is stored, such as "utf-8" or "ascii".
+    """
+
+    python_type = str
+
+    encoding: str = "utf-8"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        try:
+            codecs.lookup(self.encoding)
+        except LookupError:
+            raise ValueError(f"Unknown encoding: {self.encoding!r}") from None
+
+    def from_raw(self, raw: bytes) -> str:
+        # Raising would lose all other values of the response
+        return raw.decode(self.encoding, errors="replace").rstrip("\0")
+
+    def to_raw(self, value: str) -> bytes:
+        if not isinstance(value, str):
+            raise ValueError(f"Value should be a str, not {value!r}")
+        if "\ufffd" in value:
+            raise ValueError(f"Value {value!r} has characters that were not valid text")
+        raw = value.encode(self.encoding)
+        if len(raw) > self.size:
+            raise ValueError(
+                f"Value {value!r} is too long, it takes up {len(raw)} bytes instead of"
+                f" at most {self.size}"
+            )
+        return raw.ljust(self.size, b"\0")
+
+    def check_raw(self, raw: bytes) -> None:
+        raw.decode(self.encoding)  # A UnicodeDecodeError is a ValueError
+
+
+@dataclass(frozen=True, kw_only=True)
+class Bytes(Data[bytes]):
+    """
+    Describes bytes stored in registers, which hold 2 each. The byte and word order do
+    not apply.
+
+    Attributes:
+        address: Address of the first register.
+        quantity: The number of registers, 1 to 123. Values have exactly twice as many
+            bytes.
+        table: Either "holding", or "input" for read-only input registers.
+    """
+
+    python_type = bytes
+
+    def from_raw(self, raw: bytes) -> bytes:
+        return raw
+
+    def to_raw(self, value: bytes) -> bytes:
+        if not isinstance(value, bytes | bytearray):
+            raise ValueError(f"Value should be bytes, not {value!r}")
+        if len(value) != self.size:
+            raise ValueError(f"Value should be {self.size} bytes, not {len(value)}")
+        return bytes(value)
+
+
+@dataclass(frozen=True, kw_only=True)
 class Bit:
     """Base class of `Coil` and `DiscreteInput`."""
 
@@ -337,4 +456,4 @@ class DiscreteInput(Bit):
     table = "discrete"
 
 
-type Location = Register[Any] | Bit
+type Location = Register[Any] | Data[Any] | Bit

@@ -85,6 +85,8 @@ print(bits[:4])  #> [True, False, False, True]
   register, and `bits[16]` is bit 0 of the second. If each bit has a meaning, a `Flag` is often
   [more convenient](registers.md#enums).
 - The byte and word order of the client do not apply to `read_str` and `read_bytes`.
+- To write text, or to use it in a specification, describe it with a
+  [`String`](registers.md#text-and-bytes).
 
 ### Coils, discrete inputs and responses
 

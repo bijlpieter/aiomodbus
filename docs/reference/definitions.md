@@ -2,8 +2,8 @@
 
 See the guides on [registers](../guide/registers.md) and [specifications](../guide/specifications.md) for examples.
 
-All arguments of `Register`, `Coil` and `DiscreteInput` are keyword-only. The guide lists the
-[defaults](../guide/registers.md#scaled-values), only `address` is required.
+All arguments of these classes are keyword-only, except for the addresses of `Base`. The guide lists the
+[defaults](../guide/registers.md#scaled-values) of a `Register`, of which only `address` is required.
 
 ::: aiomb.register.Register
     options:
@@ -42,6 +42,14 @@ All arguments of `Register`, `Coil` and `DiscreteInput` are keyword-only. The gu
 ::: aiomb.register.Register.check_raw
     options:
       heading_level: 3
+
+::: aiomb.register.String
+    options:
+      members: []
+
+::: aiomb.register.Bytes
+    options:
+      members: []
 
 ::: aiomb.register.Coil
 

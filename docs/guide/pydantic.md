@@ -37,3 +37,31 @@ Limits are not part of the JSON schema that Pydantic generates.
 You can add Pydantic's own rules, such as
 `Annotated[float, Register(address=0), Field(multiple_of=0.5)]`. Unlike the settings of a
 `Register`, these only apply to that field, and only when Pydantic validates it.
+
+JSON has no type for bytes, so Pydantic can only convert [`Bytes`](registers.md#text-and-bytes) that
+happen to be valid UTF-8. To store them as hexadecimal text, tell Pydantic how to convert them:
+
+```py
+from pydantic import BeforeValidator, PlainSerializer
+
+from aiomb import Bytes
+
+
+def from_hex(value: str | bytes) -> bytes:
+    return bytes.fromhex(value) if isinstance(value, str) else value
+
+
+class Gateway(Specification):
+    mac_address: Annotated[
+        bytes,
+        Bytes(address=210, quantity=3),
+        BeforeValidator(from_hex),
+        PlainSerializer(bytes.hex, when_used="json"),
+    ]
+
+
+adapter = TypeAdapter(Gateway)
+gateway = adapter.validate_json('{"mac_address": "0123456789ab"}')
+await client.write(gateway)
+print(adapter.dump_json(gateway).decode())  #> {"mac_address":"0123456789ab"}
+```

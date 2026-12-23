@@ -18,7 +18,7 @@ from typing import (
     get_type_hints,
 )
 
-from aiomb.register import Bit, Location, Register, Table
+from aiomb.register import Bit, Data, Location, Register, Table
 
 # The most registers and bits that fit in a write request. Reads allow slightly more
 # (125 and 2000), but using one limit groups values the same way for both.
@@ -194,7 +194,7 @@ class Block:
         fmt = ""
         position = self.address * 2
         for item in self.fields:
-            assert isinstance(item.location, Register)
+            assert not isinstance(item.location, Bit)
             fmt += "x" * (item.start - position) + item.location.fmt
             position = item.end
         return fmt + "x" * (position % 2)
@@ -315,6 +315,19 @@ def _check_type(
                 f"{name}: type should be bool, as it is a {type(location).__name__}"
             )
         return
+    if isinstance(location, Data):
+        if python_type is not location.python_type:
+            raise TypeError(
+                f"{name}: type should be {location.python_type.__name__}, as it is a"
+                f" {type(location).__name__}"
+            )
+        return
+    if python_type in (str, bytes):
+        kind = "String" if python_type is str else "Bytes"
+        raise TypeError(
+            f"{name}: type {python_type.__name__} should be annotated with, or follow,"
+            f" a {kind}"
+        )
     if python_type is bool:
         raise TypeError(
             f"{name}: a bool should be annotated with, or follow, a Coil or"
@@ -328,7 +341,7 @@ def _check_type(
     elif python_type not in (int, float, complex):
         raise TypeError(
             f"{name}: type should be int, float, complex or a Specification, an Enum,"
-            " or bool for a Coil or DiscreteInput"
+            " str for a String, bytes for Bytes, or bool for a Coil or DiscreteInput"
         )
     if (python_type is complex) != location.is_complex:
         raise TypeError(
@@ -375,7 +388,7 @@ def _build_layout(
         base: Base | None = None
         location: Location | None = None
         for annotation in metadata:
-            if isinstance(annotation, Register | Bit):
+            if isinstance(annotation, Register | Data | Bit):
                 location = annotation
             elif isinstance(annotation, Base):
                 base = annotation
@@ -432,7 +445,8 @@ def _build_layout(
         if current is None:
             raise TypeError(
                 f"{name}: the first field, and the first after a nested specification,"
-                " should be annotated with a Register, Coil or DiscreteInput"
+                " should be annotated with a Register, String, Bytes, Coil or"
+                " DiscreteInput"
             )
         _check_type(name, python_type, is_optional, current)
         if current.size > 1:
@@ -463,8 +477,9 @@ class Specification:
 
     Annotate a field with a `Register` to set its address, dtype and scaling. The fields
     after it directly follow in memory and share its other settings, up to the next
-    annotated field. For a `bool`, use a `Coil` or `DiscreteInput` in the same way.
-    Subclasses are turned into dataclasses.
+    annotated field. Use a `String` for a `str`, `Bytes` for `bytes`, and a `Coil` or
+    `DiscreteInput` for a `bool` in the same way. Subclasses are turned into
+    dataclasses.
 
     A field can also be another specification, optionally annotated with a `Base`, or a
     list of them, annotated with a `Base` that has an address for each item or a count.
@@ -487,16 +502,16 @@ class Specification:
             cls.__max_gap__ = max_gap
 
     @classmethod
-    def registers(cls, base: int = 0) -> dict[str, Register[Any]]:
+    def registers(cls, base: int = 0) -> dict[str, Register[Any] | Data[Any]]:
         """
-        The register of each field, with its address (to which `base` is added). Fields
-        of nested specifications have dotted names, such as "meter.voltage" or
-        "phases.0.voltage".
+        The `Register`, `String` or `Bytes` of each field that is stored in registers,
+        with its address (to which `base` is added). Fields of nested specifications
+        have dotted names, such as "meter.voltage" or "phases.0.voltage".
         """
         return {
             item.name: _move(item.location, base)
             for item in cls.__layout__
-            if isinstance(item.location, Register)
+            if not isinstance(item.location, Bit)
         }
 
     @classmethod

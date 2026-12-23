@@ -31,7 +31,7 @@ from aiomb.functions import (
     WriteSingleRegisterResponse,
 )
 from aiomb.mbap import MBAPHeader
-from aiomb.register import Bit, BitTable, Register, RegisterTable
+from aiomb.register import Bit, BitTable, Data, Register, RegisterTable
 from aiomb.specification import Base, Specification, get_base_offsets
 from aiomb.util import Addressing, decode, encode, get_offsets
 
@@ -684,21 +684,23 @@ class AIOModbusClient:
         self, target: type[S], uid: int | None = None, *, base: int | Base = 0
     ) -> S: ...
     @overload
-    async def read[T](self, target: Register[T], uid: int | None = None) -> T: ...
+    async def read[T](
+        self, target: Register[T] | Data[T], uid: int | None = None
+    ) -> T: ...
     @overload
     async def read(self, target: Bit, uid: int | None = None) -> bool: ...
     async def read(
         self,
-        target: Register[Any] | Bit | type[Specification],
+        target: Register[Any] | Data[Any] | Bit | type[Specification],
         uid: int | None = None,
         *,
         base: int | Base = 0,
     ) -> Any:
         """
-        Read the value of a register, coil or discrete input definition, or all values
-        of a specification. For a specification, `base` is added to every address.
+        Read the value of a definition, such as a `Register` or `Coil`, or all values of
+        a specification. For a specification, `base` is added to every address.
         """
-        if isinstance(target, Register | Bit):
+        if isinstance(target, Register | Data | Bit):
             if base != 0:
                 raise TypeError("`base` is only supported for specifications")
             return (await self.read_block(target, count=1, uid=uid))[0]
@@ -720,24 +722,29 @@ class AIOModbusClient:
 
     @overload
     async def read_block[T](
-        self, target: Register[T], count: int, uid: int | None = None
+        self, target: Register[T] | Data[T], count: int, uid: int | None = None
     ) -> tuple[T, ...]: ...
     @overload
     async def read_block(
         self, target: Bit, count: int, uid: int | None = None
     ) -> tuple[bool, ...]: ...
     async def read_block(
-        self, target: Register[Any] | Bit, count: int, uid: int | None = None
+        self,
+        target: Register[Any] | Data[Any] | Bit,
+        count: int,
+        uid: int | None = None,
     ) -> tuple[Any, ...]:
         """Read `count` consecutive values, starting at the address of `target`."""
         if isinstance(target, Bit):
             return tuple(
                 await self._read_bit_table(target.table, target.address, count, uid)
             )
-        data = await self._read_registers(
-            target.table, target.address, target.quantity(count), uid
-        )
-        raw = self._unpack(f"{count}{target.fmt}", data)
+        if isinstance(target, Data):
+            quantity = target.quantity * count
+        else:
+            quantity = target.quantity(count)
+        data = await self._read_registers(target.table, target.address, quantity, uid)
+        raw = self._unpack(target.fmt * count, data)
         return tuple(target.from_raw(value) for value in raw)
 
     @overload
@@ -751,7 +758,10 @@ class AIOModbusClient:
     ) -> None: ...
     @overload
     async def write[T](
-        self, target: Register[T], value: T | Sequence[T], uid: int | None = None
+        self,
+        target: Register[T] | Data[T],
+        value: T | Sequence[T],
+        uid: int | None = None,
     ) -> WriteMultipleRegistersResponse: ...
     @overload
     async def write(
@@ -759,7 +769,7 @@ class AIOModbusClient:
     ) -> WriteMultipleCoilsResponse: ...
     async def write(
         self,
-        target: Register[Any] | Bit | Specification,
+        target: Register[Any] | Data[Any] | Bit | Specification,
         value: Any = _MISSING,
         uid: int | None = None,
         *,
@@ -767,9 +777,10 @@ class AIOModbusClient:
         only: str | Iterable[str] | None = None,
     ) -> WriteMultipleRegistersResponse | WriteMultipleCoilsResponse | None:
         """
-        Write one or more consecutive values starting at the address of a register or
-        coil definition, or all values of a specification. For a specification, `base`
-        is added to every address, and `only` limits which fields are written.
+        Write one or more consecutive values starting at the address of a definition,
+        such as a `Register` or `Coil`, or all values of a specification. For a
+        specification, `base` is added to every address, and `only` limits which fields
+        are written.
         """
         if isinstance(target, Specification):
             await self._write_specification(target, uid, base, only)
@@ -781,12 +792,17 @@ class AIOModbusClient:
 
         if target.table in ("input", "discrete"):
             raise ValueError("Input registers and discrete inputs are read-only")
-        values = value if isinstance(value, Sequence) else [value]
+        # Text and bytes are sequences as well, but a single value here
+        values: list[Any] = [value]
+        if isinstance(value, Sequence) and not isinstance(value, str | bytes):
+            values = list(value)
         raw: list[Any] = [target.to_raw(v) for v in values]
         if isinstance(target, Bit):
             return await self.write_multiple_coils(target.address, raw, uid=uid)
-        target.quantity(len(values))  # Raises if the values do not fill registers
-        return await self._write_sequence(target.address, target.fmt, raw, uid=uid)
+        if isinstance(target, Register):
+            target.quantity(len(values))  # Raises if the values do not fill registers
+        data = self._pack(target.fmt * len(raw), raw)
+        return await self.write_multiple_registers(target.address, data, uid=uid)
 
     async def _write_specification(
         self,

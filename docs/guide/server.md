@@ -113,7 +113,7 @@ request, so any value will do.
 | Reads part of a value, such as half of an `f32`  | Gets the registers it asked for            |
 | Writes part of a value                           | `IllegalDataAddressException`              |
 | Reads or writes an address that is not described | `IllegalDataAddressException`              |
-| Writes a value outside of the limits or enum     | `IllegalDataValueException`                |
+| Writes a value outside of the limits or enum, or invalid text | `IllegalDataValueException`   |
 | Reads a gap of at most the `max_gap` of the class | Gets `0` or `False` for the gap           |
 
 A refused write changes nothing, also if only one of its values is the problem. If your

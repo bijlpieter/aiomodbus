@@ -57,6 +57,26 @@ except ValueError as exc:
 Writing checks the values for you, and sends nothing if any is invalid. Call `validate()` to
 check them at another moment, such as after reading.
 
+## Text and bytes
+
+Annotate a `str` with a [`String`](registers.md#text-and-bytes), and `bytes` with `Bytes`. Fields that
+follow one have the same `quantity`:
+
+```py
+from aiomb import Bytes, String
+
+
+class Identity(Specification):
+    model: Annotated[str, String(address=200, quantity=8)]
+    serial_number: str  # address 208, also 8 registers
+    mac_address: Annotated[bytes, Bytes(address=216, quantity=3)]
+
+
+identity = await client.read(Identity)
+identity.model = "AB-123"
+await client.write(identity, only=["model"])
+```
+
 ## Coils and discrete inputs
 
 Annotate a `bool` with a `Coil` or `DiscreteInput`. The `bool` fields after it follow directly, in
@@ -223,6 +243,6 @@ specifications, only the `max_gap` of the outermost one is used.
 
 ## Single fields
 
-`Meter.registers()` returns the `Register` of each field by name, for use
+`Meter.registers()` returns the `Register`, `String` or `Bytes` of each field by name, for use
 with `client.read` and `client.write`. Nested fields have names like `"phase_1.voltage"`
 or `"phases.0.voltage"`. `Pump.bits()` does the same for coils and discrete inputs.

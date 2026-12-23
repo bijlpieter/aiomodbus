@@ -106,6 +106,35 @@ error, so that you do not lose the other values. It cannot be written, and `vali
 reports it. To convert unknown values yourself, define
 [`_missing_`](https://docs.python.org/3/library/enum.html#enum.Enum._missing_) on the enum.
 
+## Text and bytes
+
+A `String` describes text, and `Bytes` any other data that is not a number. Both take up a fixed
+`quantity` of registers, which hold 2 bytes each:
+
+```py
+from aiomb import Bytes, String
+
+MODEL = String(address=200, quantity=8)  # at most 16 bytes
+MAC_ADDRESS = Bytes(address=210, quantity=3)  # exactly 6 bytes
+
+await client.write(MODEL, "AB-123")
+print(await client.read(MODEL))  #> AB-123
+
+await client.write(MODEL, "A name that is too long")  # raises ValueError
+await client.write(MAC_ADDRESS, bytes.fromhex("0123456789ab"))
+print((await client.read(MAC_ADDRESS)).hex(":"))  #> 01:23:45:67:89:ab
+```
+
+- Both accept `table="input"`, and the `quantity` is at most 123. The byte and word order of the client
+  do not apply.
+- Text that is shorter is filled up with null characters, which are removed again when reading. Text that is
+  too long is refused instead of cut off.
+- Text is stored as UTF-8, use `encoding` to change that. With UTF-8, some characters take up several
+  bytes.
+- Bytes that are not valid text are read as `�`, so that you do not lose the other values of a
+  [specification](specifications.md). Such text cannot be written, as that would change what is on the
+  device.
+
 ## Coils and discrete inputs
 
 A `Coil` describes a bit that you can read and write, and a `DiscreteInput` a read-only one:

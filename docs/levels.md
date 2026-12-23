@@ -171,8 +171,8 @@ print(await client.read(SETPOINT))  #> 21.5
 print(await client.read(ENERGY))  #> 1234.5
 ```
 
-[`Coil` and `DiscreteInput`](guide/registers.md#coils-and-discrete-inputs) do the same for single
-bits.
+[`String` and `Bytes`](guide/registers.md#text-and-bytes) do the same for data that is not a number, and
+[`Coil` and `DiscreteInput`](guide/registers.md#coils-and-discrete-inputs) for single bits.
 
 ### What it adds
 
@@ -200,6 +200,7 @@ await client.write(Register(address=0, table="input"), 1)  # raises ValueError
 - `None` is only accepted by a register with a `nan`, the stored value that means "no value".
   A normal number that would be stored as that same value is refused.
 - Input registers and discrete inputs are read-only.
+- Text is not too long, and bytes have exactly the right length.
 - Coils only accept `True` and `False`.
 
 **When reading, the limits are deliberately not checked.** If a device reports a setpoint of 90,

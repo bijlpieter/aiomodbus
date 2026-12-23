@@ -163,7 +163,7 @@ def test_types_should_match():
     with pytest.raises(TypeError, match="should be int, float, complex or a Spec"):
 
         class _A(Specification):
-            a: Annotated[str, Register(address=0)]
+            a: Annotated[list, Register(address=0)]
 
     with pytest.raises(TypeError, match="should be float"):
 

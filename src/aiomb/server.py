@@ -27,7 +27,7 @@ from aiomb.functions import (
     WriteSingleRegister,
 )
 from aiomb.mbap import MBAPHeader
-from aiomb.register import BitTable, Register, RegisterTable, Table
+from aiomb.register import Bit, BitTable, RegisterTable, Table
 from aiomb.specification import Field, Specification, _set_value
 from aiomb.util import Addressing, Order, decode, encode, get_offsets
 
@@ -398,7 +398,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         return list(items.values())
 
     def _encode(self, item: Field) -> bytes:
-        assert isinstance(item.location, Register)
+        assert not isinstance(item.location, Bit)
         raw = item.to_raw(self.values)
         return encode(item.location.fmt, [raw], self.byteorder, self.wordorder)
 
@@ -462,7 +462,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         start = addresses.start * 2
         changes: dict[str, Any] = {}
         for item in self._find("holding", addresses, fc, allow_gaps=False):
-            assert isinstance(item.location, Register)
+            assert not isinstance(item.location, Bit)
             if item.start < start or item.end > start + len(data):
                 raise IllegalDataAddressException(
                     fc, f"Only part of the registers of {item.name} are written"
