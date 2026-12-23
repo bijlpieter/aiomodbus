@@ -1,8 +1,8 @@
 # Overview
 
-With `aiomb`, you can read and write values in three ways, from simple data types up to a class that
-describes a whole device. This page shows them side by side, and then explains for each one what it checks
-and when to use it.
+With `aiomb`, you can read and write values in two ways: with simple data types, or with a specification that
+describes your device. This page shows them side by side, and then explains for each one what it checks and
+when to use it.
 
 ## Ways to read and write
 
@@ -18,8 +18,8 @@ The examples on this page use a boiler with these values:
 You can read and write the setpoint and the pump. The energy and the model are in input registers, which are
 read-only.
 
-The examples assume that they run in an `async` function with a connected `client`. A comment such as `#> 21.5` shows
-what a line prints, and `# raises ValueError` marks a line that fails.
+The examples assume that they run in an `async` function with a connected `client`. A comment such as
+`#> 21.5` shows what a line prints, and `# raises ValueError` marks a line that fails.
 
 ### 1. Simple data types
 
@@ -43,44 +43,15 @@ await client.write_single_coil(address=0, value=True)
 print((await client.read_coils(address=0)).values)  #> [True]
 ```
 
-### 2. Registers
+### 2. Specifications
 
-Describe each value once. After that, you only use its name:
-
-```py
-from aiomb import Coil, Register, String
-
-SETPOINT = Register(address=0, gain=10, min=5, max=80)
-PUMP = Coil(address=0)
-ENERGY = Register(address=0, dtype="f32", table="input")
-MODEL = String(address=2, quantity=4, table="input")
-
-# Write and read the setpoint, without scaling it yourself
-await client.write(SETPOINT, 21.5)
-print(await client.read(SETPOINT))  #> 21.5
-
-# A value outside the limits is not sent
-await client.write(SETPOINT, 90)  # raises ValueError
-
-# Other types of values work the same way
-await client.write(PUMP, True)
-print(await client.read(ENERGY))  #> 1234.5
-print(await client.read(MODEL))  #> B-200
-
-# Several values in a row
-ROOMS = Register(address=20, gain=10)
-await client.write(ROOMS, [19.5, 20, 21])
-print(await client.read_block(ROOMS, count=3))  #> (19.5, 20.0, 21.0)
-```
-
-### 3. Specifications
-
-Describe the whole device once, and read all its values together:
+Describe the device once, as a class with a `Register`, `String` or `Coil` for each value. After that, you
+only use their names:
 
 ```py
 from typing import Annotated
 
-from aiomb import Specification
+from aiomb import Coil, Register, Specification, String
 
 
 class Boiler(Specification):
@@ -102,29 +73,39 @@ await client.write(boiler, only=["setpoint", "pump"])
 # Invalid values are refused before anything is sent
 boiler.setpoint = 90
 await client.write(boiler, only=["setpoint", "pump"])  # raises ValueError
+```
 
-# Read a single value of the device
-print(await client.read(Boiler.registers()["setpoint"]))  #> 19.5
+You do not need a class for a single value. A `Register`, `String` or `Coil` also works on its own:
+
+```py
+SETPOINT = Register(address=0, gain=10, min=5, max=80)
+
+await client.write(SETPOINT, 21.5)
+print(await client.read(SETPOINT))  #> 21.5
+await client.write(SETPOINT, 90)  # raises ValueError
+
+# Several values in a row, such as the setpoints of 3 rooms
+ROOMS = Register(address=20, gain=10)
+await client.write(ROOMS, [19.5, 20, 21])
+print(await client.read_block(ROOMS, count=3))  #> (19.5, 20.0, 21.0)
 ```
 
 ### Which one to use
 
-| Method | You work with | It adds checks on | Use it for |
-| ------ | ------------- | ----------------- | ---------- |
+| Method | You work with | It checks | Use it for |
+| ------ | ------------- | --------- | ---------- |
 | [1. Simple data types](#simple-data-types-in-detail) | `client.read_u16(...)` | The protocol and data types | Scripts, exploring a device |
-| [2. Registers](#registers-in-detail) | `client.read(SETPOINT)` | The meaning of a value | A few values, chosen at runtime |
-| [3. Specifications](#specifications-in-detail) | `client.read(Boiler)` | The description as a whole | Applications that use many values |
+| [2. Specifications](#specifications-in-detail) | `client.read(Boiler)`, or `client.read(SETPOINT)` for one value | Also the meaning of the values, such as their limits | Applications |
 
-Each one is built on the one before it, so **the checks add up**: a specification also has all the checks of
-registers and simple data types. You can mix them freely on the same client. If you are not sure, start with a
-specification for an application, and with simple data types for anything else.
+You can mix them freely on the same client. If you are not sure, start with a specification for an
+application, and with simple data types for anything else.
 
 If you need full control over what is sent, you can also create the
 [requests and responses](guide/requests.md) of the protocol yourself.
 
 ### What do you want to read?
 
-| To read | Simple data types | Registers and specifications |
+| To read | Simple data types | In a specification, or on its own |
 | ------- | ----------------- | ---------------------------- |
 | A number | `read_u16(0)`, `read_f32(0)` | `Register(address=0, dtype="f32")` |
 | Several numbers in a row | `read_f32s(0, count=3)` | `read_block(register, count=3)`, or several fields |
@@ -198,90 +179,21 @@ await client.read_u32(address=0xFFFF)  # raises IllegalDataAddressException
 - The data is not a fixed list of values, such as text or a block of raw measurements.
 
 Once you find yourself repeating addresses, or writing `/ 10` in several places, describe your
-values as registers.
-
-## Registers in detail
-
-A [`Register`](guide/registers.md) describes a single value: where it is, how it is stored, and
-which values are allowed. After that, you only work with the real value:
-
-```py
-from aiomb import Register
-
-SETPOINT = Register(address=0, gain=10, min=5, max=80)
-ENERGY = Register(address=0, dtype="f32", table="input")
-
-await client.write(SETPOINT, 21.5)  # stored as 215
-print(await client.read(SETPOINT))  #> 21.5
-print(await client.read(ENERGY))  #> 1234.5
-```
-
-[`String` and `Bytes`](guide/registers.md#text-and-bytes) do the same for data that is not a number, and
-[`Coil` and `DiscreteInput`](guide/registers.md#coils-and-discrete-inputs) for single bits.
-
-### What it adds
-
-**When you create a `Register`**, that the description is possible:
-
-```py
-Register(address=0, dtype="u15")  # raises ValueError
-Register(address=0, min=80, max=5)  # raises ValueError
-Register(address=0, dtype="u16", nan=70000)  # raises ValueError
-```
-
-This also covers a `gain` of 0, and an [enum](guide/registers.md#enums) with members that do not
-fit the `dtype`. The address is only checked when you use it, as it depends on the `addressing`
-of the client.
-
-**When writing**, that the value is allowed. If it is not, nothing is sent:
-
-```py
-await client.write(SETPOINT, 90)  # raises ValueError
-await client.write(SETPOINT, None)  # raises ValueError
-await client.write(ENERGY, 0.0)  # raises ValueError
-```
-
-- The value is within `min` and `max`, is one of `allowed`, and is a member of the `enum`.
-- `None` is only accepted by a register with a `nan`, the stored value that means "no value".
-  A normal number that would be stored as that same value is refused.
-- Input registers and discrete inputs are read-only.
-- Text is not too long, and bytes have exactly the right length.
-- Coils only accept `True` and `False`.
-
-**When reading, the limits are deliberately not checked.** If a device reports a setpoint of 90,
-you want to know that, instead of getting an error:
-
-```py
-await client.write_u16s(address=0, data=900)  # does not know the limits
-print(await client.read(SETPOINT))  #> 90.0
-```
-
-Type checkers also know which type of value a register has, such as `float | None` if it has a
-`nan`.
-
-!!! warning "Not checked"
-
-    How registers relate to each other. Two of them can use the same address by mistake, and
-    each is read and written with a request of its own.
-
-### When to use it
-
-- You need a few values of a device, or read them at different times or intervals.
-- The registers are only known at runtime, such as when they come from a configuration file.
-- You write a single setting, for which a class would be too much.
+values in a specification.
 
 ## Specifications in detail
 
-A [`Specification`](guide/specifications.md) describes all the values of a device as a class.
-You read and write them together, as normal attributes. To keep it short, this one leaves out the
-model of the boiler:
+A [`Specification`](guide/specifications.md) describes the values of a device as a class. Each field has a
+type, and a definition of where the value is, how it is stored and which values are allowed:
+
+- [`Register`](guide/registers.md) for numbers and [enums](guide/registers.md#enums)
+- [`String` and `Bytes`](guide/registers.md#text-and-bytes) for data that is not a number
+- [`Coil` and `DiscreteInput`](guide/registers.md#coils-and-discrete-inputs) for single bits
+
+You read and write them together, as normal attributes. To keep it short, this one leaves out the model of
+the boiler:
 
 ```py
-from typing import Annotated
-
-from aiomb import Specification
-
-
 class Boiler(Specification):
     setpoint: Annotated[float, Register(address=0, gain=10, min=5, max=80)]
     pump: Annotated[bool, Coil(address=0)]
@@ -289,20 +201,50 @@ class Boiler(Specification):
 
 
 boiler = await client.read(Boiler)
-print(boiler)  #> Boiler(setpoint=90.0, pump=False, energy=1234.5)
+print(boiler)  #> Boiler(setpoint=21.5, pump=False, energy=1234.5)
 
-boiler.setpoint = 21.5
-await client.write(boiler, only=["setpoint"])
+boiler.setpoint = 20
+await client.write(boiler, only=["setpoint"])  # stored as 200
 ```
 
-Values that are next to each other in the same table are combined into as few requests as possible. Here, each
-value is in a different table, so this takes three requests. Fields can also follow each other without repeating their address, and a specification can contain
+Values that are next to each other in the same table are combined into as few requests as possible. Here,
+each value is in a different table, so reading takes three requests. Fields can also follow each other
+without repeating their address, and a specification can contain
 [others](guide/specifications.md#nesting), such as the three phases of a meter.
 
-### What it adds
+### Using a single value
 
-**When you define the class**, that the types of the fields match their registers. These mistakes
-appear when your program starts, instead of when it reads the value:
+Each definition also works without a class. You can write one yourself, or take it from a specification
+with `registers()`, for example to read one value more often than the others:
+
+```py
+PUMP = Coil(address=0)
+print(await client.read(PUMP))  #> False
+
+ENERGY = Boiler.registers()["energy"]
+print(await client.read(ENERGY))  #> 1234.5
+```
+
+The checks on the definition and on the values you write are the same. Only the checks that need a class
+are missing: those on type hints, and on several values together.
+
+### What it checks
+
+All the checks of simple data types, and more.
+
+**When you create a definition**, it should be possible:
+
+```py
+Register(address=0, dtype="u15")  # raises ValueError
+Register(address=0, min=80, max=5)  # raises ValueError
+Register(address=0, dtype="u16", nan=70000)  # raises ValueError
+```
+
+This also covers a `gain` of 0, and an enum with members that do not fit the `dtype`. The address is only
+checked when you use it, as it depends on the `addressing` of the client.
+
+**When you define the class**, the types of the fields should match their definitions. These mistakes appear
+when your program starts, instead of when it reads the value:
 
 ```py
 class Scaled(Specification):
@@ -316,8 +258,25 @@ class Missing(Specification):
 The first should be a `float` since it is scaled, and the second a `float | None` since it can be
 missing. Repeated parts that overlap, and an odd number of 8-bit values, are refused as well.
 
-**When writing**, all values are checked and converted before the first request is sent. One invalid
-value means that nothing is written:
+**When writing**, each value should be allowed:
+
+```py
+await client.write(SETPOINT, 90)  # raises ValueError
+await client.write(SETPOINT, None)  # raises ValueError
+await client.write(ENERGY, 0.0)  # raises ValueError
+```
+
+- The value is within `min` and `max`, is one of `allowed`, and is a member of the `enum`.
+- `None` is only accepted by a register with a `nan`, the stored value that means "no value".
+  A normal number that would be stored as that same value is refused.
+- Input registers and discrete inputs are read-only. A specification that contains any, like this one, can
+  only be written with `only`.
+- Text is not too long, and bytes have exactly the right length.
+- Coils only accept `True` and `False`.
+- The names in `only` exist, and lists still have the right length.
+
+All values of a specification are checked and converted before the first request is sent. One invalid value
+means that nothing is written:
 
 ```py
 boiler.setpoint = 90
@@ -326,15 +285,15 @@ await client.write(boiler, only=["setpoint", "pump"])  # raises ValueError
 print(await client.read(PUMP))  #> False
 ```
 
-It also checks that the names in `only` exist, that lists still have the right length, and that you
-do not write read-only fields. A specification with read-only fields, like this one, can only be written
-with `only`.
-
-**Whenever you want**, with `validate()`. As with registers, reading does not check the limits, so
-use this if you want to know whether a device returned valid values. The error lists every invalid
-field:
+**When reading, the limits are deliberately not checked.** If a device reports a setpoint of 90, you want to
+know that, instead of getting an error. Use `validate()` to check the values yourself, the error lists every
+invalid field:
 
 ```py
+await client.write_u16s(address=0, data=900)  # does not know the limits
+boiler = await client.read(Boiler)
+print(boiler.setpoint)  #> 90.0
+
 try:
     boiler.validate()
 except ValueError as exc:
@@ -356,34 +315,26 @@ except ValueError as exc:
 - You want to simulate the device: a [server](guide/server.md#serving-a-specification) can use
   the same class.
 
+Use a definition on its own if:
+
+- You need only a few values, or write a single setting.
+- The values are only known at runtime, such as when they come from a configuration file.
+
 If you also need JSON, custom rules or conversion of untrusted input, specifications work with
 [Pydantic](guide/pydantic.md).
 
 ## Which one catches which mistake
 
-| Mistake | Simple data types | Registers | Specifications |
-| --- | --- | --- | --- |
-| Too many registers, or an impossible address | Yes | Yes | Yes |
-| A response that does not belong to the request | Yes | Yes | Yes |
-| A value that does not fit its data type | Yes | Yes | Yes |
-| Writing a value outside the limits of the device | No | Yes | Yes |
-| Writing the special value for "missing" by accident | No | Yes | Yes |
-| A type hint that contradicts the register | No | By a type checker | Yes |
-| A wrong address, data type or scale in your code | No | No | No |
+| Mistake | Simple data types | Specifications |
+| ------- | ----------------- | -------------- |
+| Too many registers, or an impossible address | Yes | Yes |
+| A response that does not belong to the request | Yes | Yes |
+| A value that does not fit its data type | Yes | Yes |
+| Writing a value outside the limits of the device | No | Yes |
+| Writing the special value for "missing" by accident | No | Yes |
+| A type hint that contradicts the definition | No | Yes, for a single value only by a type checker |
+| A wrong address, data type or scale in your code | No | No |
 
-Nothing can catch the last one, as only the manual of the device has the answer. Registers and specifications
-do help, since you describe each value once. To check a description, read a value that you can
-also see on the display of the device.
-
-## Combining them
-
-All methods share one client, so you can use a specification for most of your application, and something
-simpler where it fits better. `registers()` gives you the registers of a specification, for example to read one
-value more often than the others:
-
-```py
-registers = Boiler.registers()
-print(await client.read(registers["energy"]))  #> 1234.5
-```
-
-A specification can also be [served](guide/server.md#serving-a-specification), including its limits.
+Nothing can catch the last one, as only the manual of the device has the answer. A specification does help,
+since you describe each value once. To check a description, read a value that you can also see on the
+display of the device.
