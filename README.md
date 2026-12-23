@@ -4,6 +4,9 @@ A lightweight, asyncio-native Modbus TCP client and server for Python.
 
 - **Typed reads and writes**: `write_f32s(...)` and `response.decode.to_f32()` instead of
   manual `struct` juggling.
+- **Scaled values**: describe a register once, then read and write `230.56` while the
+  device stores `23056`.
+- **Device specifications**: describe a register map as a class, and read it in one call.
 - **Concurrent requests** over a single connection, matched by transaction ID.
 - **Configurable** byte order, word order and address offsets, set once on the client.
 - **Servers** by overriding a single method, using the same request classes as the client.
@@ -154,6 +157,323 @@ await client.write_f32s(address=20, data=[1.5, 2.5, 3.5])
 These always use function code 16. `write_i8s` and `write_u8s` need an even number of
 values, since each register holds two.
 
+### Scaled values
+
+Devices often store a value like `230.56` as the integer `23056`. Describe such a value with
+a `Register`, and the client scales it when reading and writing:
+
+```py
+from aiomb import Register
+
+VOLTAGE = Register(address=100, dtype="u16", gain=100)
+POWER = Register(address=110, dtype="i32", gain=10)
+
+await client.write(VOLTAGE, 230.56)  # stored as 23056
+await client.read(VOLTAGE)           # 230.56
+
+# Consecutive values with the same scaling, such as three phases
+await client.write(VOLTAGE, [230.56, 231.02, 229.87])
+await client.read_block(VOLTAGE, count=3)  # (230.56, 231.02, 229.87)
+```
+
+| Argument  | Default      | Description                                                        |
+| --------- | ------------ | ------------------------------------------------------------------ |
+| `address` | *(required)* | Address of the first register, subject to [addressing](#addressing) |
+| `dtype`   | `"u16"`      | `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `f16` `f32` `f64` `c64` `c128` |
+| `gain`    | `1`          | The stored value is divided by this when reading                   |
+| `offset`  | `0`          | Added after dividing when reading                                  |
+| `table`   | `"holding"`  | `"holding"`, or `"input"` for (read-only) input registers          |
+| `min`, `max`, `allowed` | `None` | See [limits](#limits-and-missing-values)                |
+| `nan`     | `None`       | See [missing values](#limits-and-missing-values)                   |
+| `enum`    | `None`       | See [enums](#enums)                                                |
+
+In short, `value = raw / gain + offset`, and the reverse when writing. If the manual lists a
+scale of `0.01`, use `gain=100`.
+
+- Integer types are rounded to the nearest raw value when writing.
+- Without a `gain` or `offset`, integer types are returned as an exact `int`.
+- `i8` and `u8` need an even number of values, since each register holds two. Use
+  `read_block`, and write a sequence.
+- Writes always use function code 16.
+
+### Limits and missing values
+
+Give a `Register` limits to prevent writing invalid values, and a `nan` if the device uses a
+special value to say that there is none:
+
+```py
+SETPOINT = Register(address=0, gain=10, min=5, max=80)
+MODE = Register(address=1, allowed=[0, 1, 4])
+OUTDOOR = Register(address=2, dtype="i16", gain=10, nan=0x8000)
+
+await client.write(SETPOINT, 21.5)  # 90 raises a ValueError, and sends nothing
+await client.write(OUTDOOR, None)   # stored as 0x8000
+await client.read(OUTDOOR)          # None
+```
+
+- `min`, `max` and `allowed` are values after scaling, just like those you read and write.
+- `nan` is the value as it is stored, so before scaling. For signed types you can use both
+  `0x8000` and `-32768`. Use `math.nan` if a float type uses the standard NaN.
+- Limits are not checked when reading, since you would lose the value (or in a
+  [specification](#device-specifications), all values) if a device exceeds them.
+
+### Enums
+
+For registers with a fixed set of meanings, use an `Enum` with the integers that the device
+uses. A `Flag` works as well, for registers in which each bit has its own meaning:
+
+```py
+from enum import Enum, Flag
+from typing import Annotated
+
+from aiomb import Register, Specification
+
+
+class Mode(Enum):
+    OFF = 0
+    HEATING = 1
+    COOLING = 4
+
+
+class Alarm(Flag):
+    OVERHEATED = 1
+    LOW_PRESSURE = 2
+    LEAKAGE = 4
+
+
+class Unit(Specification):
+    mode: Annotated[Mode, Register(address=0)]
+    alarms: Alarm  # address 1
+
+
+unit = await client.read(Unit)
+if unit.mode is Mode.OFF and Alarm.LEAKAGE not in unit.alarms:
+    unit.mode = Mode.HEATING
+    await client.write(unit, only=["mode"])
+```
+
+For a single register, use `Register(address=0, enum=Mode)`.
+
+If a device returns a value that is not in the enum, you get the plain integer instead of an
+error, so that you do not lose the other values. It cannot be written, and `validate()`
+reports it. To convert unknown values yourself, define
+[`_missing_`](https://docs.python.org/3/library/enum.html#enum.Enum._missing_) on the enum.
+
+### Device specifications
+
+To describe many values at once, subclass `Specification`. Annotate a field with a
+`Register` to set its address. The fields after it follow directly in memory and copy its
+other settings, up to the next annotated field:
+
+```py
+from typing import Annotated
+
+from aiomb import Register, Specification
+
+
+class Meter(Specification):
+    voltage_1: Annotated[float, Register(address=100, gain=100)]
+    voltage_2: float  # address 101
+    voltage_3: float  # address 102
+    power_1: Annotated[float, Register(address=110, dtype="i32", gain=10)]
+    power_2: float  # address 112, since an i32 takes up 2 registers
+    serial_number: Annotated[int, Register(address=200, dtype="u32")]
+
+
+meter = await client.read(Meter)
+print(meter.voltage_2)
+
+meter.voltage_2 = 230.56
+await client.write(meter, only=["voltage_2"])
+```
+
+Subclasses are keyword-only dataclasses, so you can also create one yourself with
+`Meter(voltage_1=..., ...)`. Fields are typed `float`, `complex` for the complex dtypes, or
+`int` or an [enum](#enums) for integer dtypes without a `gain` or `offset`. A mistake in the specification raises
+a `TypeError` when the class is defined.
+
+`i8` and `u8` fields should come in pairs, since each register holds two.
+
+**Limits and missing values.** These are copied to the following fields as well. If a register
+has a `nan`, its fields should be typed as `float | None` or `int | None`:
+
+```py
+class Climate(Specification):
+    setpoint: Annotated[float, Register(address=0, gain=10, min=5, max=80)]
+    night_setpoint: float  # also between 5 and 80
+    indoor: Annotated[float | None, Register(address=10, gain=10, nan=0xFFFF)]
+    outdoor: float | None
+
+
+climate = await client.read(Climate)
+climate.setpoint = 90
+try:
+    climate.validate()
+except ValueError as exc:
+    print(exc)  # lists all invalid values, by the name of the field
+```
+
+Writing checks the values for you, and sends nothing if any is invalid. Call `validate()` to
+check them at another moment, such as after reading.
+
+**Coils and discrete inputs.** Annotate a `bool` with a `Coil` or `DiscreteInput`. The `bool`
+fields after it follow directly, in the same way as registers:
+
+```py
+from aiomb import Coil, DiscreteInput
+
+
+class Pump(Specification):
+    speed: Annotated[float, Register(address=0, gain=10)]
+    enabled: Annotated[bool, Coil(address=0)]
+    boost: bool  # coil 1
+    overheated: Annotated[bool, DiscreteInput(address=0)]
+
+
+pump = await client.read(Pump)
+if not pump.overheated:
+    pump.enabled = True
+    await client.write(pump, only=["enabled"])
+```
+
+You can also use them without a specification, such as
+`await client.read(Coil(address=0))` and `await client.write(Coil(address=0), True)`. Coils
+are always written with function code 15.
+
+**Writing.** Without `only`, `client.write(meter)` writes every field, including values that
+may have changed on the device since you read them. Input registers and discrete inputs are
+read-only, so a specification that contains any can only be written with `only`.
+
+**Nesting.** A field can be another specification, to give the data structure. Annotate it
+with a `Base` to add an offset to all its addresses, which lets you repeat it:
+
+```py
+from aiomb import Base
+
+
+class Phase(Specification):
+    voltage: Annotated[float, Register(address=0, gain=10)]
+    current: float
+
+
+class Inverter(Specification):
+    phase_1: Annotated[Phase, Base(100)]
+    phase_2: Annotated[Phase, Base(200)]
+    phase_3: Annotated[Phase, Base(300)]
+    temperature: Annotated[float, Register(address=400, gain=10)]
+
+
+inverter = await client.read(Inverter)
+print(inverter.phase_2.voltage)  # from address 200
+
+await client.write(inverter, only=["phase_1", "phase_2.current"])
+```
+
+For many identical parts, use a list with an address for each item:
+
+```py
+class Installation(Specification):
+    phases: Annotated[list[Phase], Base(100, 200, 300)]
+    inverters: Annotated[list[Inverter], Base(*range(1000, 6000, 1000))]
+
+
+installation = await client.read(Installation)
+for phase in installation.phases:
+    print(phase.voltage)
+
+installation.phases[1].current = 1.5
+await client.write(installation, only=["phases.1.current"])
+```
+
+If the items directly follow each other in memory, give the first address and a `count`:
+
+```py
+class Panel(Specification):
+    phases: Annotated[list[Phase], Base(100, count=3)]  # at 100, 102 and 104
+```
+
+Without a `stride`, the size of an item runs from its first up to and including its last
+field. If there are unused registers after that, use `stride` to set the number of registers
+from the start of one item to the start of the next:
+
+```py
+class PaddedPanel(Specification):
+    phases: Annotated[list[Phase], Base(100, count=3, stride=10)]  # at 100, 110 and 120
+```
+
+The `stride` can also be smaller than an item, for devices that interleave their data. For
+example, this reads three voltages at 100 to 102, followed by three currents at 103 to 105:
+
+```py
+class InterleavedPhase(Specification):
+    voltage: Annotated[float, Register(address=0, gain=10)]
+    current: Annotated[float, Register(address=3, gain=10)]
+
+
+class InterleavedPanel(Specification):
+    phases: Annotated[list[InterleavedPhase], Base(100, count=3, stride=1)]
+```
+
+A `stride` that makes items overlap raises a `TypeError`.
+
+Offsets also apply to coils and discrete inputs. Devices often repeat those at another
+interval, so you can give them their own offsets with `bits` and `bit_stride`:
+
+```py
+class PumpStation(Specification):
+    main: Annotated[Pump, Base(100, bits=16)]
+    # Registers at 200, 300 and 400, and coils and discrete inputs at 24, 32 and 40
+    pumps: Annotated[
+        list[Pump], Base(200, count=3, stride=100, bits=24, bit_stride=8)
+    ]
+    # The same, with an offset for each item
+    spares: Annotated[list[Pump], Base(500, 600, bits=(48, 56))]
+```
+
+With `bits` but no `bit_stride`, the bits of the items directly follow each other. If only a
+`count` is given, items should take up as many bits as registers, as their spacing is
+ambiguous otherwise.
+
+- Without a `Base`, the addresses of the nested specification are used as they are. After a
+  field that does have a `Base`, the next nested specification needs one too.
+- Lists always need a `Base`, and must keep their length when writing.
+- Nesting can go several levels deep, in which case the offsets add up.
+- The first normal field after a nested specification needs its own annotation.
+
+**Repeated blocks.** Instead of nesting, you can also pass a `base` when reading or writing,
+which is added to every address:
+
+```py
+phases = [await client.read(Phase, base=base) for base in (100, 200, 300)]
+await client.write(phases[1], base=200)
+```
+
+To use another offset for coils and discrete inputs, pass `base=Base(200, bits=8)`. The result
+does not remember its `base` or `uid`, so pass the same ones when writing it back.
+
+**Requests.** Adjacent values are read or written in one request of up to 123 registers, or
+1968 coils or discrete inputs.
+Any others take several requests, sent one after the other, so the device may change values in
+between. If your device allows reading the unused addresses in between, set `max_gap` to read
+across gaps of up to that many addresses:
+
+```py
+class Sensors(Specification, max_gap=10):
+    temperature: Annotated[float, Register(address=0, gain=10)]
+    humidity: Annotated[float, Register(address=8, gain=10)]
+
+
+sensors = await client.read(Sensors)  # one request, for addresses 0 up to and including 8
+```
+
+Many devices reject such reads with an `IllegalDataAddressException`, so this is off by
+default. Writes never span gaps, as that would overwrite the registers in between. For nested
+specifications, only the `max_gap` of the outermost one is used.
+
+**Single fields.** `Meter.registers()` returns the `Register` of each field by name, for use
+with `client.read` and `client.write`. Nested fields have names like `"phase_1.voltage"`
+or `"phases.0.voltage"`. `Pump.bits()` does the same for coils and discrete inputs.
+
 ### Byte and word order
 
 Modbus sends each register big-endian, but does not define how larger values are spread
@@ -284,6 +604,62 @@ code, or `serve()` and `close()` for manual control.
 Modbus TCP has no authentication or encryption, so only expose a server on networks you
 trust.
 
+### Serving a specification
+
+`AIOModbusSpecificationServer` serves the values of a [specification](#device-specifications),
+including the scaling:
+
+```py
+import asyncio
+from typing import Annotated, Any
+
+from aiomb import AIOModbusSpecificationServer, Register, Specification
+from aiomb.exception import IllegalDataValueException
+
+
+class Heater(Specification):
+    setpoint: Annotated[float, Register(address=0, gain=10, max=80)]
+    temperature: Annotated[float, Register(address=0, gain=10, table="input")]
+
+
+class HeaterServer(AIOModbusSpecificationServer[Heater]):
+    async def on_write(self, changes: dict[str, Any], uid: int) -> None:
+        if changes["setpoint"] < self.values.temperature:
+            raise IllegalDataValueException(16, "This heater cannot cool")
+
+
+async def main():
+    heater = Heater(setpoint=20.0, temperature=18.5)
+    async with HeaterServer(heater, port=5020) as server:
+        while True:
+            # Clients see changes right away, and what they write ends up in `values`
+            difference = server.values.setpoint - server.values.temperature
+            server.values.temperature += difference * 0.1
+            await asyncio.sleep(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+Pass the same `byteorder`, `wordorder` and `addressing` as the client uses. The other
+arguments are those of `AIOModbusServer`. Overriding `on_write` is optional. It receives the
+new values by name, such as `"phases.0.voltage"`, before they are stored. Raise a
+[Modbus exception](#errors) to refuse them all; its function code is replaced by that of the
+request, so any value will do.
+
+| A client...                                      | Result                                     |
+| ------------------------------------------------ | ------------------------------------------ |
+| Reads part of a value, such as half of an `f32`  | Gets the registers it asked for            |
+| Writes part of a value                           | `IllegalDataAddressException`              |
+| Reads or writes an address that is not described | `IllegalDataAddressException`              |
+| Writes a value outside of the limits or enum     | `IllegalDataValueException`                |
+| Reads a gap of at most the `max_gap` of the class | Gets `0` or `False` for the gap           |
+
+A refused write changes nothing, also if only one of its values is the problem. If your
+code sets a value that does not fit its register or is outside of its limits, clients that read it get a
+`ServerDeviceFailureException` and the server logs the error.
+
 ### Testing without a device
 
 `AIOModbusDummy` stores coils and holding registers in memory, in its `coils` and
@@ -320,7 +696,7 @@ except ModbusException as exc:
 | ----------------------------- | -------------------------------------------------------------- |
 | A `ModbusException` subclass  | The server returned an error, or the request itself is invalid |
 | `ServerResponseError`         | The response is malformed or does not match the request        |
-| `ValueError`, `struct.error`, `OverflowError` | A value does not fit its type                  |
+| `ValueError`, `struct.error`, `OverflowError` | A value does not fit its type or limits        |
 | `TimeoutError`                | The request took longer than `timeout`                         |
 | `OSError`                     | Connecting failed or the connection was lost                   |
 | `asyncio.IncompleteReadError` | The server closed the connection during a request              |

@@ -2,9 +2,9 @@
 
 import asyncio
 import struct
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import suppress
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, overload
 
 from aiomb.exception import ServerResponseError
 from aiomb.functions import (
@@ -31,7 +31,12 @@ from aiomb.functions import (
     WriteSingleRegisterResponse,
 )
 from aiomb.mbap import MBAPHeader
+from aiomb.register import Bit, BitTable, Register, RegisterTable
+from aiomb.specification import Base, Specification, get_base_offsets
 from aiomb.util import Addressing, encode, get_offsets
+
+# None is a valid value, for registers with a nan
+_MISSING: Any = object()
 
 
 class Connection:
@@ -378,6 +383,153 @@ class AIOModbusClient:
     ) -> WriteMultipleRegistersResponse:
         """Write one or more 128-bit complex numbers to holding registers."""
         return await self._write_sequence(address, "D", data, uid=uid)
+
+    async def _read_bits(
+        self, table: BitTable, address: int, quantity: int, uid: int | None
+    ) -> list[bool]:
+        if table == "coil":
+            return (await self.read_coils(address, quantity, uid)).values
+        return (await self.read_discrete_inputs(address, quantity, uid)).values
+
+    async def _read_registers(
+        self, table: RegisterTable, address: int, quantity: int, uid: int | None
+    ) -> ReadRegistersResponse:
+        if table == "holding":
+            return await self.read_holding_registers(address, quantity, uid)
+        return await self.read_input_registers(address, quantity, uid)
+
+    @overload
+    async def read[S: Specification](
+        self, target: type[S], uid: int | None = None, *, base: int | Base = 0
+    ) -> S: ...
+    @overload
+    async def read[T](self, target: Register[T], uid: int | None = None) -> T: ...
+    @overload
+    async def read(self, target: Bit, uid: int | None = None) -> bool: ...
+    async def read(
+        self,
+        target: Register[Any] | Bit | type[Specification],
+        uid: int | None = None,
+        *,
+        base: int | Base = 0,
+    ) -> Any:
+        """
+        Read the value of a register, coil or discrete input definition, or all values
+        of a specification. For a specification, `base` is added to every address.
+        """
+        if isinstance(target, Register | Bit):
+            if base != 0:
+                raise TypeError("`base` is only supported for specifications")
+            return (await self.read_block(target, count=1, uid=uid))[0]
+
+        register_offset, bit_offset = get_base_offsets(base)
+        values: dict[str, Any] = {}
+        for block in target._read_blocks():
+            if block.table == "coil" or block.table == "discrete":
+                bits = await self._read_bits(
+                    block.table, bit_offset + block.address, block.quantity, uid
+                )
+                values |= block.from_raw(block.select_bits(bits))
+            else:
+                response = await self._read_registers(
+                    block.table, register_offset + block.address, block.quantity, uid
+                )
+                values |= block.from_raw(response.decode.like(block.fmt))
+        return target._from_values(values)
+
+    @overload
+    async def read_block[T](
+        self, target: Register[T], count: int, uid: int | None = None
+    ) -> tuple[T, ...]: ...
+    @overload
+    async def read_block(
+        self, target: Bit, count: int, uid: int | None = None
+    ) -> tuple[bool, ...]: ...
+    async def read_block(
+        self, target: Register[Any] | Bit, count: int, uid: int | None = None
+    ) -> tuple[Any, ...]:
+        """Read `count` consecutive values, starting at the address of `target`."""
+        if isinstance(target, Bit):
+            return tuple(
+                await self._read_bits(target.table, target.address, count, uid)
+            )
+        response = await self._read_registers(
+            target.table, target.address, target.quantity(count), uid
+        )
+        raw = response.decode.like(f"{count}{target.fmt}")
+        return tuple(target.from_raw(value) for value in raw)
+
+    @overload
+    async def write(
+        self,
+        target: Specification,
+        *,
+        uid: int | None = None,
+        base: int | Base = 0,
+        only: str | Iterable[str] | None = None,
+    ) -> None: ...
+    @overload
+    async def write[T](
+        self, target: Register[T], value: T | Sequence[T], uid: int | None = None
+    ) -> WriteMultipleRegistersResponse: ...
+    @overload
+    async def write(
+        self, target: Bit, value: bool | Sequence[bool], uid: int | None = None
+    ) -> WriteMultipleCoilsResponse: ...
+    async def write(
+        self,
+        target: Register[Any] | Bit | Specification,
+        value: Any = _MISSING,
+        uid: int | None = None,
+        *,
+        base: int | Base = 0,
+        only: str | Iterable[str] | None = None,
+    ) -> WriteMultipleRegistersResponse | WriteMultipleCoilsResponse | None:
+        """
+        Write one or more consecutive values starting at the address of a register or
+        coil definition, or all values of a specification. For a specification, `base`
+        is added to every address, and `only` limits which fields are written.
+        """
+        if isinstance(target, Specification):
+            await self._write_specification(target, uid, base, only)
+            return None
+        if base != 0 or only is not None:
+            raise TypeError("`base` and `only` are only supported for specifications")
+        if value is _MISSING:
+            raise TypeError("Value is missing")
+
+        if target.table in ("input", "discrete"):
+            raise ValueError("Input registers and discrete inputs are read-only")
+        values = value if isinstance(value, Sequence) else [value]
+        raw: list[Any] = [target.to_raw(v) for v in values]
+        if isinstance(target, Bit):
+            return await self.write_multiple_coils(target.address, raw, uid=uid)
+        target.quantity(len(values))  # Raises if the values do not fill registers
+        return await self._write_sequence(target.address, target.fmt, raw, uid=uid)
+
+    async def _write_specification(
+        self,
+        specification: Specification,
+        uid: int | None,
+        base: int | Base,
+        only: str | Iterable[str] | None,
+    ) -> None:
+        register_offset, bit_offset = get_base_offsets(base)
+        specification._check_lengths()
+        blocks = specification._write_blocks(only)
+        # Convert everything first, so that nothing is written if a value is invalid
+        data: list[Any] = []
+        for block in blocks:
+            raw = block.to_raw(specification)
+            data.append(raw if block.is_bits else self._pack(block.fmt, raw))
+
+        for block, values in zip(blocks, data, strict=True):
+            if block.is_bits:
+                address = bit_offset + block.address
+                await self.write_multiple_coils(address, values, uid=uid)
+            else:
+                address = register_offset + block.address
+                await self.write_multiple_registers(address, values, uid=uid)
 
     async def _conn(self) -> Connection:
         """Get the open connection, or connect if there is none."""
