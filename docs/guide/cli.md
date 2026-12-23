@@ -90,6 +90,28 @@ and how to write your own with several devices or other rules.
 
     With `--host 0.0.0.0`, anyone on your network can control the device through the proxy.
 
+## Log
+
+`serve` and `proxy` show a line for each request, with the unit ID, the function code, the addresses and the
+values:
+
+```
+16:21:01.575  Client 127.0.0.1:49504 connected
+16:21:01.611  Unit 1    write holding (16)  100-101      16812 0
+16:21:01.782  Unit 1    read input (4)      0-3          0 1 2 3
+16:21:01.954  Unit 1    write coil (15)     3-5          1 0 1
+16:21:04.430  Unit 1    read holding (3)    0            error 10: gateway path unavailable
+16:21:04.430  Client 127.0.0.1:49504 disconnected
+```
+
+- Registers are shown as `u16`, since a request does not say which data type they contain. The first line that
+  writes, for example, is the `f32` 21.5.
+- Addresses are zero-based, as they are sent.
+- At most 16 values are shown, add `--verbose` to see all of them.
+- In a terminal, writes are yellow and errors are red. Set the environment variable `NO_COLOR=1` to turn colors off.
+
+The log goes to the standard error output, so you can save it with `aiomb serve 2> log.txt`.
+
 ## In scripts
 
 Values are printed to the standard output, and errors to the standard error output. The exit code is 0 if the

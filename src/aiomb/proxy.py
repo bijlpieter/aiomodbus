@@ -97,10 +97,12 @@ class AIOModbusProxy(AIOModbusServer):
             e.function_code = fc | 0x80  # Not always known to `route`
             raise
         except (TimeoutError, asyncio.IncompleteReadError, ServerResponseError) as e:
-            logger.warning(f"No valid response from target: {e!r}")
+            logger.warning(
+                f"No valid response from target: {str(e) or type(e).__name__}"
+            )
             raise GatewayTargetDeviceFailedToRespondException(fc) from e
         except OSError as e:
-            logger.warning(f"Could not reach target: {e!r}")
+            logger.warning(f"Could not reach target: {str(e) or type(e).__name__}")
             raise GatewayPathUnavailableException(fc) from e
 
     async def close(self) -> None:

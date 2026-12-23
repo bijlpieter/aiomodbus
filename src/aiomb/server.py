@@ -34,6 +34,14 @@ from aiomb.util import Addressing, Order, decode, encode, get_offsets
 logger = logging.getLogger(__name__)
 
 
+def _format_peer(peer: Any) -> str:
+    """The address of a client for in the logs, unknown if it is already gone."""
+    if not peer:
+        return "(unknown)"
+    host, port = peer[:2]
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
 class AIOModbusServer:
     """
     A Modbus TCP server. Subclass it and override `handle` to respond to requests, as by
@@ -180,23 +188,23 @@ class AIOModbusServer:
         Handle the requests of a client until it disconnects, times out or the server
         stops.
         """
-        peer = writer.get_extra_info("peername")
+        peer = _format_peer(writer.get_extra_info("peername"))
         try:
             while self._is_serving:
                 async with asyncio.timeout(self.total_timeout):
                     await self._handle_client(reader, writer)
         except TimeoutError:
-            logger.info(f"Client [{peer}] timed out... stopping connection")
+            logger.info(f"Client {peer} timed out, closing the connection")
         except asyncio.IncompleteReadError:
-            logger.info(f"Client [{peer}] went away")
+            logger.info(f"Client {peer} disconnected")
             return
         except ConnectionError as e:
-            logger.info(f"[{peer}] Connection error while handling request: {e!r}")
+            logger.info(f"Client {peer} lost the connection: {e}")
             return
         except Exception as e:
-            logger.info(f"Error handling client [{peer}]: {e!r}")
+            logger.info(f"Client {peer} caused an error: {e!r}")
         except asyncio.CancelledError:
-            logger.info("Client handler was cancelled!")
+            logger.info(f"Client {peer} disconnected by the server")
             raise
         finally:
             writer.close()
@@ -209,7 +217,7 @@ class AIOModbusServer:
         writer: asyncio.StreamWriter,
     ):
         peer = writer.get_extra_info("peername")
-        logger.info(f"Client connected: {peer}")
+        logger.info(f"Client {_format_peer(peer)} connected")
         task = asyncio.create_task(self._handle_client_wrapper(reader, writer))
         # Unknown if the client is already gone, and IPv6 addresses have more items
         self._tasks[task] = peer[:2] if peer else ("", 0)

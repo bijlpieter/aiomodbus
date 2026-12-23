@@ -1,12 +1,36 @@
 import asyncio
+import logging
+import re
 import subprocess
 import sys
 
 import pytest
 
 from aiomb import AIOModbusClient, AIOModbusDummy, AIOModbusServer
-from aiomb.cli import format_float, main, make_parser, parse_target, run_proxy
-from aiomb.exception import GatewayPathUnavailableException
+from aiomb.cli import (
+    LogFormatter,
+    describe,
+    format_float,
+    main,
+    make_parser,
+    parse_target,
+    run_proxy,
+)
+from aiomb.exception import (
+    GatewayPathUnavailableException,
+    IllegalDataAddressException,
+    ModbusException,
+)
+from aiomb.functions import (
+    ReadCoils,
+    ReadDiscreteInputs,
+    ReadHoldingRegisters,
+    ReadInputRegisters,
+    WriteMultipleCoils,
+    WriteMultipleRegisters,
+    WriteSingleCoil,
+    WriteSingleRegister,
+)
 
 
 @pytest.fixture
@@ -181,15 +205,66 @@ async def test_proxy_command(server, caplog, capsys):
         port = int(line.split(":")[-1].split(",")[0])
         async with AIOModbusClient("127.0.0.1", port) as client:
             assert await client.read_u16(0, uid=3) == 7
-            assert "Unit 3: ReadHoldingRegisters(address=0, quantity=1)" in caplog.text
+            assert "Unit 3    read holding (3)    0            7" in caplog.text
             await server.close()
             with pytest.raises(GatewayPathUnavailableException):
                 await client.read_u16(1)
-            assert "address=1, quantity=1) -> GatewayPathUnavail" in caplog.text
+            assert "1            error 10: gateway path unavailable" in caplog.text
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+@pytest.mark.parametrize(
+    "request_, result, text",
+    [
+        (ReadCoils(3, 2), [True, False], "read coil (1)       3-4          1 0"),
+        (ReadHoldingRegisters(0, 1), b"\1\0", "read holding (3)    0            256"),
+        (WriteSingleCoil(3, True), None, "write coil (5)      3            1"),
+        (WriteSingleRegister(3, b"\0\7"), None, "write holding (6)   3            7"),
+        (
+            WriteMultipleCoils(3, [True] * 2),
+            None,
+            "write coil (15)     3-4          1 1",
+        ),
+        (
+            WriteMultipleRegisters(65534, b"\0\1\0\2"),
+            IllegalDataAddressException(16),
+            "write holding (16)  65534-65535  1 2 -> error 2: illegal data address",
+        ),
+        (
+            ReadDiscreteInputs(0, 1),
+            ModbusException(2, exception_code=99),
+            "read discrete (2)   0            error 99",
+        ),
+    ],
+)
+def test_describe(request_, result, text):
+    if result is None:
+        result = request_.expected_response()
+    elif not isinstance(result, ModbusException):
+        result = request_.make_response(result)
+    assert describe(request_, 1, result) == f"Unit 1    {text}"
+
+
+def test_describe_many_values():
+    request = ReadInputRegisters(0, 20)
+    response = request.dummy_response()
+    assert describe(request, 1, response).endswith(" 14 15 ... (4 more)")
+    assert describe(request, 1, response, verbose=True).endswith(" 17 18 19")
+
+
+def test_log_colors():
+    def log(level: int, **extra: str) -> str:
+        record = logging.LogRecord("aiomb", level, "", 0, "text", None, None)
+        record.__dict__.update(extra)
+        return LogFormatter(color=True).format(record).partition("  ")[2]
+
+    assert log(logging.INFO) == "\033[2mtext\033[0m"
+    assert log(logging.INFO, color="") == "text"
+    assert log(logging.INFO, color="33") == "\033[33mtext\033[0m"
+    assert log(logging.WARNING) == "\033[31mtext\033[0m"
 
 
 async def test_serve_and_watch():
@@ -220,5 +295,6 @@ async def test_serve_and_watch():
         assert await stop(watch) == ""
 
         log = await stop(server)
-        assert "Client connected" in log
-        assert "Unit 1: ReadInputRegisters(address=5, quantity=1) -> " in log
+        assert re.search(r"^[\d:.]{12}  Client 127.0.0.1:\d+ connected", log)
+        assert "Unit 1    read input (4)      5            5" in log
+        assert "\033" not in log  # No colors, as this is not a terminal

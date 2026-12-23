@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import logging
+import os
+import re
 import struct
 import sys
 from collections.abc import Callable, Sequence
@@ -10,7 +12,16 @@ from typing import Any
 
 from aiomb.client import AIOModbusClient
 from aiomb.exception import AIOMBResponseException, ModbusException
-from aiomb.functions import ModbusRequest, ModbusResponse
+from aiomb.functions import (
+    ModbusRequest,
+    ModbusResponse,
+    ReadBitsResponse,
+    ReadRegistersResponse,
+    WriteMultipleCoils,
+    WriteMultipleRegisters,
+    WriteSingleCoil,
+    WriteSingleRegister,
+)
 from aiomb.proxy import AIOModbusProxy
 from aiomb.register import Bytes, Coil, DiscreteInput, Location, Register, String
 from aiomb.server import AIOModbusDummy, AIOModbusServer
@@ -25,16 +36,100 @@ SINGLE = ["u16", "i16", "f16"]  # Can be written with function code 6
 BOOLS = {"1": True, "true": True, "on": True, "0": False, "false": False, "off": False}
 
 
+ACTIONS = {
+    1: "read coil",
+    2: "read discrete",
+    3: "read holding",
+    4: "read input",
+    5: "write coil",
+    6: "write holding",
+    15: "write coil",
+    16: "write holding",
+}
+DIM, RED, YELLOW = "2", "31", "33"  # ANSI codes
+MAX_LOGGED = 16
+
+
+class LogFormatter(logging.Formatter):
+    """Shows the time and the message, optionally with colors."""
+
+    def __init__(self, color: bool) -> None:
+        super().__init__("%(asctime)s.%(msecs)03d  %(message)s", "%H:%M:%S")
+        self.color = color
+
+    def format(self, record: logging.LogRecord) -> str:
+        text = super().format(record)
+        if not self.color:
+            return text
+        color = getattr(record, "color", DIM)  # Dim for clients that come and go
+        if record.levelno >= logging.WARNING:
+            color = RED
+        time, _, message = text.partition("  ")
+        if color:
+            message = f"\033[{color}m{message}\033[0m"
+        return f"\033[{DIM}m{time}\033[0m  {message}"
+
+
+def logged_values(message: ModbusRequest | ModbusResponse) -> list[int]:
+    """The values of a request or response, registers are unsigned integers."""
+    match message:
+        case ReadBitsResponse():
+            return [int(value) for value in message.values]
+        case ReadRegistersResponse():
+            return list(struct.unpack(f">{len(message.values) // 2}H", message.values))
+        case WriteSingleCoil():
+            return [int(message.value)]
+        case WriteSingleRegister():
+            return [message.to_int()]
+        case WriteMultipleCoils() | WriteMultipleRegisters():
+            return [int(value) for value in message.to_dict().values()]
+    return []
+
+
+def describe(
+    request: ModbusRequest,
+    uid: int,
+    result: ModbusResponse | ModbusException,
+    verbose: bool = False,
+) -> str:
+    """One line for the log, with the values that were read or written."""
+    code = request.FUNCTION_CODE
+    first, last = request.range()[0], request.range()[-1]
+    addresses = str(first) if first == last else f"{first}-{last}"
+
+    values = logged_values(request)
+    if isinstance(result, ModbusResponse):
+        values = values or logged_values(result)
+    limit = len(values) if verbose else MAX_LOGGED
+    outcome = " ".join(map(str, values[:limit]))
+    if len(values) > limit:
+        outcome += f" ... ({len(values) - limit} more)"
+    if isinstance(result, ModbusException):
+        # Such as "illegal data address", without the name if the code is unknown
+        name = type(result).__name__.removesuffix("Exception")
+        name = re.sub(r"(?<!^)(?=[A-Z])", " ", name).lower()
+        error = f"error {result.exception_code}"
+        if type(result) is not ModbusException:
+            error += f": {name}"
+        outcome = f"{outcome} -> {error}" if outcome else error
+    action = f"{ACTIONS[code]} ({code})"
+    return f"Unit {uid:<3}  {action:<18}  {addresses:<11}  {outcome}"
+
+
 class LogRequests(AIOModbusServer):
-    """Logs all requests, with their response or error."""
+    """Logs all requests, with their values or error."""
+
+    verbose = False
 
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         try:
             response = await super().handle(request, uid)
         except ModbusException as e:
-            logger.info(f"Unit {uid}: {request!r} -> {e}")
+            logger.info(describe(request, uid, e, self.verbose), extra={"color": RED})
             raise
-        logger.info(f"Unit {uid}: {request!r} -> {response!r}")
+        color = "" if request.FUNCTION_CODE <= 4 else YELLOW
+        text = describe(request, uid, response, self.verbose)
+        logger.info(text, extra={"color": color})
         return response
 
 
@@ -227,8 +322,18 @@ async def run_proxy(args: argparse.Namespace) -> None:
     await serve(proxy, args, f"Proxy for {host}:{port}")
 
 
-async def serve(server: AIOModbusServer, args: argparse.Namespace, name: str) -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+def set_up_logging() -> None:
+    handler = logging.StreamHandler()
+    color = handler.stream.isatty() and not os.environ.get("NO_COLOR")
+    if color and sys.platform == "win32":
+        os.system("")  # Makes older Windows consoles understand colors
+    handler.setFormatter(LogFormatter(color))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+
+
+async def serve(server: LogRequests, args: argparse.Namespace, name: str) -> None:
+    set_up_logging()
+    server.verbose = args.verbose
     async with server:
         print(f"{name} on {args.host}:{server.port}, stop with Ctrl+C", flush=True)
         await asyncio.Future()
@@ -248,6 +353,12 @@ def add_server_arguments(parser: argparse.ArgumentParser) -> None:
         "--host", default="127.0.0.1", help="use 0.0.0.0 to allow other computers"
     )
     parser.add_argument("--port", type=parse_int, default=5020, help="default: 5020")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help=f"log all values of a request, instead of the first {MAX_LOGGED}",
+    )
 
 
 def add_client_arguments(parser: argparse.ArgumentParser, tables: list[str]) -> None:
