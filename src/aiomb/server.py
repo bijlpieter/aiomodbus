@@ -60,7 +60,8 @@ class AIOModbusServer:
     error to the client. For full control, override `handle` instead.
 
     Use `async with` to run it alongside other code, or `serve_forever` to only run the
-    server. The requests of each client are handled one at a time.
+    server. The requests of each client are handled one at a time,
+    but it can already send the next ones.
 
     Args:
         host: Interface to listen on, use "0.0.0.0" for all IPv4 interfaces.

@@ -290,7 +290,19 @@ The other requests wait for their turn, in the order in which they were made:
 - If you close the client, requests that are still waiting fail with a `ConnectionError`.
 - The limit is for one client. If several programs use the same device, a [proxy](proxy.md) can share it.
 
-The bundled server handles the requests of each connection one at a time.
+### If the server handles one request at a time
+
+A higher `max_concurrent` also helps with servers that accept several requests, but handle them one by one, such as the
+[server](server.md) of `aiomb`. The next request has then already arrived when the previous one is done, which saves
+waiting for the network. For example, 8 requests over a network with a round trip of 100 ms:
+
+| The server needs   | `max_concurrent=1` | `max_concurrent=4` |
+| ------------------ | ------------------ | ------------------ |
+| Almost no time     | 1.0 s              | 0.25 s             |
+| 50 ms per request  | 1.5 s              | 0.6 s              |
+
+On a fast local network there is little to save, so the time that the server needs is what remains. Requests that wait
+in the server do count towards the `timeout`, as the client cannot tell the difference.
 
 ## Timeouts
 
