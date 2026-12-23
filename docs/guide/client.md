@@ -280,8 +280,9 @@ client = AIOModbusClient(host="127.0.0.1", port=5020, max_concurrent=4)
     may tell how many it supports, often as "transactions". Otherwise, try 2, 4 or 8. If you get a `TimeoutError`
     or a `ServerDeviceBusyException`, it is too high. Use `None` for no limit.
 
-It only helps if you make requests at the same time, such as with `asyncio.gather`. Reading a value after the
-other, or one specification, takes just as long.
+This helps if you make requests at the same time, such as with `asyncio.gather`, or read a
+[specification](specifications.md#requests) that takes several requests. Reading one value after the other takes just as
+long, and a specification is always written with one request at a time.
 
 The other requests wait for their turn, in the order in which they were made:
 

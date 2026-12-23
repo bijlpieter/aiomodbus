@@ -249,8 +249,13 @@ does not remember its `base` or `uid`, so pass the same ones when writing it bac
 
 Adjacent values are read or written in one request of up to 123 registers, or
 1968 coils or discrete inputs.
-Any others take several requests, sent one after the other, so the device may change values in
-between. If your device allows reading the unused addresses in between, set `max_gap` to read
+Any others take several requests, so the device may change values in between.
+
+If your device supports several requests at the same time, raise the
+[`max_concurrent`](client.md#concurrent-requests) of the client. A specification that takes several requests is then
+read much faster. Writes are always sent one after the other, in the order of the fields, and stop at the first error.
+
+If your device allows reading the unused addresses in between, set `max_gap` to read
 across gaps of up to that many addresses:
 
 ```py

@@ -42,7 +42,7 @@ from aiomb.register import (
     get_quantity,
     to_raw_values,
 )
-from aiomb.specification import Base, Specification, get_base_offsets
+from aiomb.specification import Base, Block, Specification, get_base_offsets
 from aiomb.util import (
     Addressing,
     Order,
@@ -968,7 +968,8 @@ class AIOModbusClient:
     ) -> Any:
         """
         Read the value of a definition, such as a `Register` or `Coil`, or all values of
-        a specification. For a specification, `base` is added to every address.
+        a specification. For a specification, `base` is added to every address. If it
+        takes several requests, up to `max_concurrent` are sent at the same time.
         """
         if isinstance(target, Register | Data | Bit):
             if base != 0:
@@ -976,20 +977,35 @@ class AIOModbusClient:
             return (await self.read_block(target, count=1, uid=uid))[0]
 
         register_offset, bit_offset = get_base_offsets(base)
-        values: dict[str, Any] = {}
-        for block in target._read_blocks():
+
+        async def read_values(block: Block) -> dict[str, Any]:
             if block.table == "coil" or block.table == "discrete":
                 address = bit_offset + block.address
                 bits = await self.read_bits(
                     address, block.quantity, uid=uid, table=block.table
                 )
-                values |= block.from_raw(block.select_bits(bits))
-            else:
-                data = await self._read_registers(
-                    block.table, register_offset + block.address, block.quantity, uid
-                )
-                raw = block.decode(data, self.byteorder, self.wordorder)
-                values |= block.from_raw(raw)
+                return block.from_raw(block.select_bits(bits))
+            data = await self._read_registers(
+                block.table, register_offset + block.address, block.quantity, uid
+            )
+            return block.from_raw(block.decode(data, self.byteorder, self.wordorder))
+
+        blocks = target._read_blocks()
+        values: dict[str, Any] = {}
+        if self.max_concurrent == 1 or len(blocks) == 1:
+            # Not only a shortcut: nothing else is sent after a request that fails
+            for block in blocks:
+                values |= await read_values(block)
+            return target._from_values(values)
+
+        tasks = [asyncio.create_task(read_values(block)) for block in blocks]
+        try:
+            for part in await asyncio.gather(*tasks):
+                values |= part
+        finally:
+            for task in tasks:  # If one failed, the others are not needed anymore
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         return target._from_values(values)
 
     @overload
