@@ -394,11 +394,13 @@ async def test_timeout_keeps_a_working_connection():
 
 
 async def test_requests_in_progress_finish_if_another_times_out():
+    # The first request times out after 0.25 s, before the server responds at 0.3 s.
+    # The second one has to wait for that, and has until 0.4 s.
     server = SlowServer(port=0)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, server.port, timeout=0.2) as client:
+        async with AIOModbusClient(HOST, server.port, timeout=0.25) as client:
             first = asyncio.create_task(client.read_coils(1))
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(0.15)
             second = asyncio.create_task(client.read_coils(0))
             with pytest.raises(TimeoutError):
                 await first
@@ -409,7 +411,7 @@ async def test_requests_in_progress_finish_if_another_times_out():
 
             # Closing the client also closes a replaced connection
             first = asyncio.create_task(client.read_coils(1))
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(0.15)
             second = asyncio.create_task(client.read_coils(0))
             with pytest.raises(TimeoutError):
                 await first

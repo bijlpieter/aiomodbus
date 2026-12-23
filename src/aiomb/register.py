@@ -1,5 +1,7 @@
 """Definitions of single values: registers, text, bytes, coils and discrete inputs."""
 
+from __future__ import annotations
+
 import codecs
 import math
 import struct
@@ -15,7 +17,10 @@ from aiomb.util import (
     count_registers,
     decode,
     encode,
+    get_size,
+    pack,
     swap_bytes,
+    unpack,
 )
 
 type RealDType = Literal[
@@ -209,18 +214,21 @@ class Register[T]:
             nan -= 1 << bits  # Such as 0x8000, which is -32768 as an i16
         try:
             return self._as_stored(nan)
-        except struct.error, OverflowError:
+        except (struct.error, OverflowError):
             raise ValueError(f"Nan {nan!r} does not fit in {self.dtype}") from None
 
     @property
     def fmt(self) -> str:
-        """The struct format character of a single value."""
+        """
+        The struct format character of a single value. Python itself only supports those
+        of complex numbers since version 3.14.
+        """
         return _FORMATS[self.dtype]
 
     @property
     def size(self) -> int:
         """The size of a single value, in bytes."""
-        return struct.calcsize(f">{self.fmt}")
+        return get_size(self.fmt)
 
     @property
     def is_complex(self) -> bool:
@@ -238,7 +246,7 @@ class Register[T]:
 
     def _as_stored(self, raw: Any) -> Any:
         """The value after encoding and decoding it, as float dtypes lose precision."""
-        return struct.unpack(f">{self.fmt}", struct.pack(f">{self.fmt}", raw))[0]
+        return unpack(self.fmt, pack(self.fmt, [raw], ">"), ">")[0]
 
     def _scale(self, value: Any) -> Any:
         return (value - self.offset) * self.gain

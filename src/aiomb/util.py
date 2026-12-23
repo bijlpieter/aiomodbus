@@ -16,6 +16,11 @@ _OFFSETS: dict[str, Offsets] = {
 }
 
 
+# The struct format characters of complex numbers, and those of their two parts. Python
+# itself only supports the former since version 3.14.
+_COMPLEX_PARTS = {"F": "f", "D": "d"}
+
+
 def get_offsets(addressing: Addressing) -> Offsets:
     """The offsets of coils, discrete inputs, holding registers and input registers."""
     if not isinstance(addressing, str):
@@ -78,9 +83,37 @@ def swap_words(data: bytes, size: int) -> bytes:
     )
 
 
+def get_size(dtype: str) -> int:
+    """The size in bytes of a struct format character."""
+    if dtype in _COMPLEX_PARTS:
+        return 2 * struct.calcsize(f">{_COMPLEX_PARTS[dtype]}")
+    return struct.calcsize(f">{dtype}")
+
+
+def pack(dtype: str, values: Sequence[Any], byteorder: Order) -> bytes:
+    """The same as `struct.pack`, but also supports complex numbers before 3.14."""
+    if dtype in _COMPLEX_PARTS:
+        dtype = _COMPLEX_PARTS[dtype]
+        try:
+            values = [part for value in values for part in (value.real, value.imag)]
+        except AttributeError:
+            raise struct.error("required argument is not a complex") from None
+    return struct.pack(f"{byteorder}{len(values)}{dtype}", *values)
+
+
+def unpack(dtype: str, data: bytes, byteorder: Order) -> tuple[Any, ...]:
+    """The reverse of `pack`, for as many values as there are in `data`."""
+    part = _COMPLEX_PARTS.get(dtype, dtype)
+    count = len(data) // struct.calcsize(f">{part}")
+    values = struct.unpack(f"{byteorder}{count}{part}", data)
+    if dtype in _COMPLEX_PARTS:
+        return tuple(map(complex, values[::2], values[1::2]))
+    return values
+
+
 def count_registers(dtype: str, count: int) -> int:
     """The number of registers for `count` values of a struct format character."""
-    quantity, remainder = divmod(count * struct.calcsize(f">{dtype}"), 2)
+    quantity, remainder = divmod(count * get_size(dtype), 2)
     if remainder != 0:
         raise ValueError(
             "8-bit values must be read and written in even numbers, as each register"
@@ -93,9 +126,9 @@ def encode(
     dtype: str, values: Sequence[Any], byteorder: Order, wordorder: Order
 ) -> bytes:
     """Convert values of a struct format character to the bytes of registers."""
-    data = struct.pack(f"{byteorder}{len(values)}{dtype}", *values)
+    data = pack(dtype, values, byteorder)
     if wordorder == "<":
-        data = swap_words(data, struct.calcsize(f">{dtype}"))
+        data = swap_words(data, get_size(dtype))
     return data
 
 
@@ -115,10 +148,9 @@ def decode(
     dtype: str, data: bytes, byteorder: Order, wordorder: Order
 ) -> tuple[Any, ...]:
     """The reverse of `encode`."""
-    size = struct.calcsize(f">{dtype}")
     if wordorder == "<":
-        data = swap_words(data, size)
-    return struct.unpack(f"{byteorder}{len(data) // size}{dtype}", data)
+        data = swap_words(data, get_size(dtype))
+    return unpack(dtype, data, byteorder)
 
 
 class PrettyRepr:

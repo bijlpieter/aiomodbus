@@ -42,7 +42,7 @@ class WithUnknown(Enum):
     UNKNOWN = 0xFFFE
 
     @classmethod
-    def _missing_(cls, value: object) -> WithUnknown:
+    def _missing_(cls, value: object) -> "WithUnknown":
         return cls.UNKNOWN
 
 

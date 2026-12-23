@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import struct
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from aiomb.functions import (
     WriteSingleCoil,
     WriteSingleRegister,
 )
+from aiomb.util import encode
 
 HOST = "127.0.0.1"
 
@@ -131,3 +133,10 @@ async def test_server_does_not_send_the_wrong_type_of_response():
         assert await client.read_bytes(0) == b"ab"
         with pytest.raises(ServerDeviceFailureException):
             await client.read_coils(0)
+
+
+def test_values_that_are_not_complex_numbers():
+    for value in ("1+2j", None):
+        with pytest.raises(struct.error, match="not a complex"):
+            encode("F", [value], ">", ">")
+    assert encode("F", [1], ">", ">") == struct.pack(">ff", 1, 0)

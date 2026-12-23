@@ -18,7 +18,7 @@ async def main():
             client.write_multiple_registers(address=69, values=b"abcdefgh"),
         ]
 
-        async for result in asyncio.as_completed(tasks):
+        for result in asyncio.as_completed(tasks):
             print(await result)
 
 

@@ -1,5 +1,7 @@
 """The errors that a Modbus server can return, and those of invalid responses."""
 
+from __future__ import annotations
+
 import struct
 
 from aiomb.util import PrettyRepr, subclasses

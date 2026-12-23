@@ -10,7 +10,7 @@ authors = [{ name = "Pieter Bijl", email = "bijlpieter@on.github.com" }]
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.14.0"
+requires-python = ">=3.12"
 
 [project.scripts]
 aiomb = "aiomb.cli:main"

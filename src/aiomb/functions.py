@@ -5,6 +5,8 @@ A PDU (protocol data unit) is a function code followed by its data. It does not
 include the header that Modbus TCP puts in front, see `aiomb.mbap`.
 """
 
+from __future__ import annotations
+
 import struct
 from collections.abc import Sized
 from typing import Self

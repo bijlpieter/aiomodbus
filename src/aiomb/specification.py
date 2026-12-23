@@ -1,5 +1,7 @@
 """Descriptions of the registers, coils and discrete inputs of a device as a class."""
 
+from __future__ import annotations
+
 import struct
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, fields, replace
@@ -28,7 +30,7 @@ from aiomb.register import (
     decode_raw,
     encode_raw,
 )
-from aiomb.util import Order, check_orders
+from aiomb.util import Order, check_orders, pack
 
 # The most registers and bits that fit in a write request. Reads allow slightly more
 # (125 and 2000), but using one limit groups values the same way for both.
@@ -643,7 +645,7 @@ class Specification:
             try:
                 raw = item.to_raw(self)
                 if isinstance(item.location, Register):
-                    struct.pack(f">{item.location.fmt}", raw)
+                    pack(item.location.fmt, [raw], ">")
             except ValueError as e:
                 errors.append(str(e))
             except (struct.error, OverflowError) as e:
