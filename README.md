@@ -71,7 +71,7 @@ which compares the ways to read and write values and when to use each. The guide
 - [Registers](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/registers.md): scaling,
   limits, missing values and enums
 - [Specifications](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/specifications.md):
-  describing a device, also [with Pydantic](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/pydantic.md)
+  describing a device as a class
 - [Server](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/server.md): your own server,
   or one to test with
 - [Proxy](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/proxy.md): passing requests on

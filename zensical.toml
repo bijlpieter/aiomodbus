@@ -11,7 +11,6 @@ nav = [
     { "Client" = "guide/client.md" },
     { "Registers" = "guide/registers.md" },
     { "Specifications" = "guide/specifications.md" },
-    { "Pydantic" = "guide/pydantic.md" },
     { "Server" = "guide/server.md" },
     { "Proxy" = "guide/proxy.md" },
     { "Errors" = "guide/errors.md" },

@@ -327,7 +327,7 @@ Use a definition on its own if:
 - The values are only known at runtime, such as when they come from a configuration file.
 
 If you also need JSON, custom rules or conversion of untrusted input, specifications work with
-[Pydantic](guide/pydantic.md).
+[Pydantic](https://docs.pydantic.dev).
 
 ## Which one catches which mistake
 

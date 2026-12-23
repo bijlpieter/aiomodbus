@@ -85,8 +85,6 @@ async def run_example(source: str, namespace: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
 async def test_examples(page: Path):
-    if page.stem == "pydantic":
-        pytest.importorskip("pydantic")
     examples = re.findall(r"```py\n(.*?)```", page.read_text(encoding="utf-8"), re.S)
     assert examples
 
