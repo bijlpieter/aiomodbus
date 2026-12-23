@@ -250,8 +250,9 @@ class AIOModbusClient:
         idle_timeout: Seconds without requests after which the connection is closed. Use
             None to keep it open.
         max_concurrent: How many requests the server gets at the same time. Others wait
-            for their turn, which does not count towards `timeout`. Use 1 for devices
-            that only support one, or None for no limit.
+            for their turn, which does not count towards `timeout`. The default of 1
+            works with every device. If yours supports more, a higher number can make
+            concurrent requests much faster. Use None for no limit.
     """
 
     def __init__(
@@ -265,7 +266,7 @@ class AIOModbusClient:
         addressing: Addressing = "zero-based",
         timeout: float | None = 10.0,
         idle_timeout: float | None = 300.0,
-        max_concurrent: int | None = None,
+        max_concurrent: int | None = 1,
     ):
         check_orders(byteorder, wordorder)
         if max_concurrent is not None and max_concurrent < 1:

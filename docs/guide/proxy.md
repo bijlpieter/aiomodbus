@@ -83,8 +83,12 @@ To log or change responses, override `handle` and call `super().handle(request, 
 ## Several requests at once
 
 All programs share one connection to the device. As many devices handle only one request at a time, the proxy
-sends the next one after the previous response. If your device can handle more, increase `max_concurrent`,
-which applies to each client separately. If a client has a `max_concurrent` of its own, the lowest one counts.
+sends the next one after the previous response. If your device can handle more, increase the
+[`max_concurrent`](client.md#concurrent-requests) of its client, which can be much faster:
+
+```py
+device = AIOModbusClient(host="192.168.1.50", max_concurrent=4)
+```
 
 This also means that requests wait for each other. If one unit behind a gateway is offline, every request for
 it delays the others until the `timeout` of the client. Set that as low as your devices allow, such as

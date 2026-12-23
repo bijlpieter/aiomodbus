@@ -130,10 +130,20 @@ async def test_waiting_requests_fail_when_closed(reconnect):
         await client.close()
 
 
-async def test_proxy_uses_the_lowest_limit():
+async def test_one_at_a_time_by_default():
+    async with (
+        asyncio.timeout(10),
+        Device() as device,
+        AIOModbusClient(HOST, device.port) as client,
+    ):
+        await asyncio.gather(*(client.read_u16(i) for i in range(4)))
+        assert device.most == 1
+
+
+async def test_proxy_uses_the_limit_of_its_client():
     async with asyncio.timeout(10), Device() as device:
         target = AIOModbusClient(HOST, device.port, max_concurrent=2)
-        async with AIOModbusProxy(target, port=0, max_concurrent=5) as proxy:
+        async with AIOModbusProxy(target, port=0) as proxy:
             clients = [AIOModbusClient(HOST, proxy.port) for _ in range(6)]
             await asyncio.gather(*(client.read_u16(0) for client in clients))
             for client in clients:

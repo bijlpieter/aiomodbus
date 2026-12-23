@@ -79,7 +79,9 @@ The [specification guide](guide/specifications.md) explains all options, includi
 
 ## Features
 
-- **Concurrent requests** over a single connection, with an optional limit. It is opened again when needed.
+- **Concurrent requests** over a single connection. By default they are sent one at a time, which works with every
+  device. If yours can handle more, [raise `max_concurrent`](guide/client.md#concurrent-requests): it can be much faster.
+- **Reconnects** when needed, with the next request.
 - **Any byte order, word order and address numbering**, for a whole device or a single value.
 - **Servers** that keep registers in memory, share a specification, or answer each request with your own code.
 - **A proxy** to share one or more devices, with routing by unit ID or your own rules.

@@ -275,7 +275,7 @@ async def test_reconnects_after_server_drops_idle_client():
 
 
 async def test_concurrent_requests_share_one_lazy_connection(server):
-    client = AIOModbusClient(HOST, server.port)
+    client = AIOModbusClient(HOST, server.port, max_concurrent=None)
     try:
         values = await asyncio.gather(
             *(client.read_u16(i, table="input") for i in range(20))
@@ -289,7 +289,7 @@ async def test_concurrent_requests_share_one_lazy_connection(server):
 async def test_timeout_only_affects_its_own_request():
     server = SlowServer(port=0)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, server.port) as client:
+        async with AIOModbusClient(HOST, server.port, max_concurrent=None) as client:
             await client.read_coils(0)
             connection = client._connection
             slow = asyncio.create_task(client.read_u16(1, table="input"))
@@ -381,7 +381,9 @@ async def test_timeout_keeps_a_working_connection():
 
     server = Server(port=0)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, server.port, timeout=0.2) as client:
+        async with AIOModbusClient(
+            HOST, server.port, timeout=0.2, max_concurrent=None
+        ) as client:
             connection = client._connection
             lost = asyncio.create_task(client.read_coils(1))
             await asyncio.sleep(0.05)
@@ -398,7 +400,9 @@ async def test_requests_in_progress_finish_if_another_times_out():
     # The second one has to wait for that, and has until 0.4 s.
     server = SlowServer(port=0)
     async with asyncio.timeout(5), server:
-        async with AIOModbusClient(HOST, server.port, timeout=0.25) as client:
+        async with AIOModbusClient(
+            HOST, server.port, timeout=0.25, max_concurrent=None
+        ) as client:
             first = asyncio.create_task(client.read_coils(1))
             await asyncio.sleep(0.15)
             second = asyncio.create_task(client.read_coils(0))

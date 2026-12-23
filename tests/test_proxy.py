@@ -206,18 +206,18 @@ async def test_max_concurrent(max_concurrent):
     active = highest = 0
 
     class CountingClient(AIOModbusClient):
-        async def request(self, request, *, uid=None):
+        async def _request(self, request, uid):
             nonlocal active, highest
             active += 1
             highest = max(highest, active)
             try:
-                return await super().request(request, uid=uid)
+                return await super()._request(request, uid)
             finally:
                 active -= 1
 
     async with Device(delay=0.02) as device:
-        target = CountingClient(HOST, device.port)
-        proxy = AIOModbusProxy(target, port=0, max_concurrent=max_concurrent)
+        target = CountingClient(HOST, device.port, max_concurrent=max_concurrent)
+        proxy = AIOModbusProxy(target, port=0)
         async with proxy:
 
             async def read(address: int) -> int:
@@ -229,9 +229,6 @@ async def test_max_concurrent(max_concurrent):
             assert len(device.clients) == 1
         assert highest == max_concurrent
         assert not target.is_connected()
-
-    with pytest.raises(ValueError):
-        AIOModbusProxy(target, max_concurrent=0)
 
 
 async def test_waiting_requests_time_out():

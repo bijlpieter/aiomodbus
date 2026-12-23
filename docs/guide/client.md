@@ -18,7 +18,7 @@ The snippets assume that they run in an `async` function with a connected `clien
 | `addressing` | `"zero-based"` | See [addressing](#addressing)                                   |
 | `timeout`    | `10.0`         | Seconds a request may take, see [timeouts](#timeouts)           |
 | `idle_timeout` | `300.0`      | Seconds without requests after which the connection is closed   |
-| `max_concurrent` | `None`     | See [concurrent requests](#concurrent-requests)                 |
+| `max_concurrent` | `1`        | Requests at the same time, a higher number can be faster. See [concurrent requests](#concurrent-requests) |
 
 All options after `port` should be passed by name. Every method that sends a request also takes a `uid`, to use
 another unit ID than the default: `await client.read_u16(0, uid=2)`.
@@ -257,7 +257,7 @@ await client.read_holding_registers(address=40001)  # sent as address 0
 
 ## Concurrent requests
 
-Requests can run concurrently on one client:
+You can make several requests at the same time on one client:
 
 ```py
 coils, registers = await asyncio.gather(
@@ -266,16 +266,25 @@ coils, registers = await asyncio.gather(
 )
 ```
 
-By default, they are all sent at once. Many devices support only a few requests at the same time, or just one,
-and ignore or refuse the others. Use `max_concurrent` to limit it:
+By default, the client sends them one at a time, as many devices support only one and ignore or refuse the others.
+
+**If your device supports more, raising `max_concurrent` can make this much faster:**
 
 ```py
-client = AIOModbusClient(host="127.0.0.1", port=5020, max_concurrent=1)
+client = AIOModbusClient(host="127.0.0.1", port=5020, max_concurrent=4)
 ```
 
-The other requests then wait for their turn, in the order in which they were made:
+!!! tip "Finding the right number"
 
-- Your code stays the same, so you can still use `asyncio.gather`.
+    With 4, four requests that take 100 ms each take about 100 ms together, instead of 400 ms. The manual of the device
+    may tell how many it supports, often as "transactions". Otherwise, try 2, 4 or 8. If you get a `TimeoutError`
+    or a `ServerDeviceBusyException`, it is too high. Use `None` for no limit.
+
+It only helps if you make requests at the same time, such as with `asyncio.gather`. Reading a value after the
+other, or one specification, takes just as long.
+
+The other requests wait for their turn, in the order in which they were made:
+
 - The `timeout` of a request starts when it is its turn. Waiting does not count.
 - If you close the client, requests that are still waiting fail with a `ConnectionError`.
 - The limit is for one client. If several programs use the same device, a [proxy](proxy.md) can share it.

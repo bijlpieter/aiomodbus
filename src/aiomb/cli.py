@@ -344,10 +344,11 @@ async def run_proxy(args: argparse.Namespace) -> None:
     host, port = args.target
     handle_timeout = args.timeout + 10  # Leaves time to wait for other requests
     proxy = LoggingProxy(
-        AIOModbusClient(host, port, timeout=args.timeout),
+        AIOModbusClient(
+            host, port, timeout=args.timeout, max_concurrent=args.max_concurrent
+        ),
         host=args.host,
         port=args.port,
-        max_concurrent=args.max_concurrent,
         handle_timeout=handle_timeout,
         total_timeout=handle_timeout + 15,
     )
