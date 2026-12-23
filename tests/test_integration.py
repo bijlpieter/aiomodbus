@@ -213,13 +213,26 @@ async def test_read_str_and_bytes(server, wordorder):
 
 
 @pytest.mark.parametrize("byteorder", ["<", ">"])
-async def test_read_bits(server, byteorder):
+async def test_read_register_bits(server, byteorder):
     async with AIOModbusClient(HOST, server.port, byteorder=byteorder) as client:
         await client.write_u16s(0, [0b1001, 0x8000])
-        bits = await client.read_bits(0, 2)
+        bits = await client.read_register_bits(0, 2)
         assert len(bits) == 32
         assert [i for i, bit in enumerate(bits) if bit] == [0, 3, 31]
-        assert await client.read_bits(0) == bits[:16]
+        assert await client.read_register_bits(0) == bits[:16]
+
+
+async def test_read_bits(server):
+    # Every table has an offset of its own
+    async with AIOModbusClient(HOST, server.port, addressing=(1, 11, 0, 0)) as client:
+        await client.write_multiple_coils(1, [True, False, True])
+        assert await client.read_bits(1, 3) == [True, False, True]
+        assert await client.read_bits(3) == [True]
+        # Discrete inputs are True for odd addresses
+        assert await client.read_bits(11, 3, table="discrete") == [False, True, False]
+        for table in ("holding", "coils"):
+            with pytest.raises(ValueError, match=f"Unknown table: '{table}'"):
+                await client.read_bits(1, table=table)  # type: ignore
 
 
 async def test_last_address_is_usable(server):

@@ -68,7 +68,16 @@ register holds two values.
 To read values of different types with one request, describe them in a
 [specification](specifications.md).
 
-### Text, bytes and bits
+### Coils and discrete inputs
+
+`read_bits` returns the values of 1 or more coils as a `list[bool]`. Pass `table="discrete"` for discrete inputs:
+
+```py
+print(await client.read_bits(address=75, quantity=3))  #> [False, False, False]
+print(await client.read_bits(address=75, table="discrete"))  #> [True]
+```
+
+### Text, bytes and bits of registers
 
 These take a `quantity` of registers (1 by default), and also accept `table="input"`:
 
@@ -76,14 +85,14 @@ These take a `quantity` of registers (1 by default), and also accept `table="inp
 | ------------------------------ | ------------------------------------------------------------------- |
 | `read_str(address, quantity)`   | A `str` of up to 2 bytes for each register, without the null characters at the end |
 | `read_bytes(address, quantity)` | The `bytes` exactly as received, 2 for each register                |
-| `read_bits(address, quantity)`  | A `list[bool]` with 16 bits for each register                       |
+| `read_register_bits(address, quantity)` | A `list[bool]` with 16 bits for each register               |
 
 ```py
 await client.write_multiple_registers(address=200, values=b"AB-123\0\0")
 print(await client.read_str(address=200, quantity=4))  #> AB-123
 
 await client.write_u16(address=210, value=0b1001)
-bits = await client.read_bits(address=210)
+bits = await client.read_register_bits(address=210)
 print(bits[:4])  #> [True, False, False, True]
 ```
 
@@ -96,9 +105,9 @@ print(bits[:4])  #> [True, False, False, True]
 - To write text, or to use it in a specification, describe it with a
   [`String`](registers.md#text-and-bytes).
 
-### Coils, discrete inputs and responses
+### Function codes and responses
 
-There is also a method for each function code, which returns the response:
+There is also a method for each function code, which returns the response instead of only the values:
 
 | Method                                        | Reads             | Max quantity | `response.values` |
 | --------------------------------------------- | ----------------- | ------------ | ----------------- |
@@ -178,7 +187,7 @@ them exactly as they are on the wire:
 | ----------------------------------------------------------------- | ------------- | ----------- |
 | Data types, such as `read_f32` and `write_u32s`                   | Yes           | Yes         |
 | A `Register`, on its own or in a specification                    | Yes           | Yes         |
-| `read_bits`                                                       | Yes           | No          |
+| `read_register_bits`                                              | Yes           | No          |
 | `write_single_register`                                           | Not for `bytes` | No        |
 | `read_holding_registers`, `read_input_registers`, `write_multiple_registers` | No | No          |
 | `client.request`, with your own [requests](requests.md)           | No            | No          |

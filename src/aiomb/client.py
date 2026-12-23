@@ -431,12 +431,30 @@ class AIOModbusClient:
         quantity: int = 1,
         *,
         uid: int | None = None,
+        table: BitTable = "coil",
+    ) -> list[bool]:
+        """
+        Read the values of 1 to 2000 coils, or of discrete inputs with
+        `table="discrete"`. For the bits inside of registers, use `read_register_bits`.
+        """
+        if table == "coil":
+            return (await self.read_coils(address, quantity, uid=uid)).values
+        if table == "discrete":
+            return (await self.read_discrete_inputs(address, quantity, uid=uid)).values
+        raise ValueError(f"Unknown table: {table!r}")
+
+    async def read_register_bits(
+        self,
+        address: int,
+        quantity: int = 1,
+        *,
+        uid: int | None = None,
         table: RegisterTable = "holding",
     ) -> list[bool]:
         """
         Read the bits of 1 to 125 registers, 16 for each. Those of a register start at
-        the least significant one, so for a single register `bits[3]` is its bit 3. Use
-        `read_coils` or `read_discrete_inputs` for bits with an address of their own.
+        the least significant one, so for a single register `bits[3]` is its bit 3. For
+        coils and discrete inputs, use `read_bits`.
         """
         registers = await self._read_sequence(address, "H", quantity, uid, table)
         return [bool(value >> bit & 1) for value in registers for bit in range(16)]
@@ -859,13 +877,6 @@ class AIOModbusClient:
         """Write consecutive 128-bit complex numbers to holding registers."""
         return await self._write_sequence(address, "D", data, uid)
 
-    async def _read_bit_table(
-        self, table: BitTable, address: int, quantity: int, uid: int | None
-    ) -> list[bool]:
-        if table == "coil":
-            return (await self.read_coils(address, quantity, uid=uid)).values
-        return (await self.read_discrete_inputs(address, quantity, uid=uid)).values
-
     @overload
     async def read[S: Specification](
         self, target: type[S], *, uid: int | None = None, base: int | Base = 0
@@ -896,8 +907,9 @@ class AIOModbusClient:
         values: dict[str, Any] = {}
         for block in target._read_blocks():
             if block.table == "coil" or block.table == "discrete":
-                bits = await self._read_bit_table(
-                    block.table, bit_offset + block.address, block.quantity, uid
+                address = bit_offset + block.address
+                bits = await self.read_bits(
+                    address, block.quantity, uid=uid, table=block.table
                 )
                 values |= block.from_raw(block.select_bits(bits))
             else:
@@ -926,7 +938,7 @@ class AIOModbusClient:
         """Read `count` consecutive values, starting at the address of `target`."""
         if isinstance(target, Bit):
             return tuple(
-                await self._read_bit_table(target.table, target.address, count, uid)
+                await self.read_bits(target.address, count, uid=uid, table=target.table)
             )
         quantity = get_quantity(target, count)
         data = await self._read_registers(target.table, target.address, quantity, uid)

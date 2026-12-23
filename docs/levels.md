@@ -40,7 +40,7 @@ print(await client.read_u16s(address=20, count=3))  #> (195, 200, 210)
 
 # Coils
 await client.write_single_coil(address=0, value=True)
-print((await client.read_coils(address=0)).values)  #> [True]
+print(await client.read_bits(address=0))  #> [True]
 ```
 
 ### 2. Specifications
@@ -112,8 +112,8 @@ If you need full control over what is sent, you can also create the
 | A scaled number | Scale it yourself | `Register(address=0, gain=10)` |
 | An input register | `read_u16(0, table="input")` | `Register(address=0, table="input")` |
 | Text or bytes | `read_str(0, quantity=8)`, `read_bytes(0, quantity=3)` | `String(address=0, quantity=8)`, `Bytes(address=0, quantity=3)` |
-| Bits of a register | `read_bits(0)` | A `Flag` as [enum](guide/registers.md#enums) |
-| A coil or discrete input | `read_coils(0)`, `read_discrete_inputs(0)` | `Coil(address=0)`, `DiscreteInput(address=0)` |
+| Bits of a register | `read_register_bits(0)` | A `Flag` as [enum](guide/registers.md#enums) |
+| A coil or discrete input | `read_bits(0)`, `read_bits(0, table="discrete")` | `Coil(address=0)`, `DiscreteInput(address=0)` |
 | Values of different types at once | Several requests | A [specification](guide/specifications.md) |
 
 To read a value without writing any code, use the [command line](guide/cli.md).
@@ -131,7 +131,7 @@ print(await client.read_f32(address=0, table="input"))  #> 1234.5
 
 They use holding registers, unless you read with `table="input"`.
 
-Use `read_f32s` to read several floats at once, and `read_str`, `read_bytes` or `read_bits` for data
+Use `read_f32s` to read several floats at once, and `read_str`, `read_bytes` or `read_register_bits` for data
 that is not a number.
 
 The [`byteorder`, `wordorder`](guide/client.md#byte-and-word-order) and
