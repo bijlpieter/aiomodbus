@@ -1,27 +1,76 @@
-# Levels of abstraction
+# Overview
 
-There are four ways to read and write values with `aiomb`, from the exact bytes of the
-protocol up to a class that describes a whole device:
+With `aiomb`, you can read and write values at four levels, from the exact bytes of the protocol up to a
+class that describes a whole device. This page shows them side by side, and then explains for each one what
+it checks and when to use it.
 
-| Level | You work with | It adds checks on | Use it for |
-| ----- | ------------- | ----------------- | ---------- |
-| [1. Requests and responses](#level-1-requests-and-responses) | `ReadHoldingRegisters(...)` and bytes | The protocol | Servers, gateways, protocol tests |
-| [2. Simple data types](#level-2-simple-data-types) | `client.write_f32s(...)` | The size and range of data types | Scripts, exploring a device |
-| [3. Registers](#level-3-registers) | `client.read(SETPOINT)` | The meaning of a value | A few values, chosen at runtime |
-| [4. Specifications](#level-4-specifications) | `client.read(Boiler)` | The description as a whole | Applications that use many values |
+## Ways to read a value
 
-Each level is built on the one before it, so **the checks add up**: a specification also has
-all the checks of levels 1 to 3. You can mix them freely on the same client.
-
-This page uses the same small device at every level, a boiler with two values in its holding
-registers:
+The examples on this page use a boiler with two values in its holding registers:
 
 | Address | Value       | Stored as                                      |
 | ------- | ----------- | ---------------------------------------------- |
 | 0       | Setpoint    | `u16` in tenths of a degree, between 5 and 80 °C |
 | 1 and 2 | Energy used | `f32` in kWh                                   |
 
-The examples assume that they run in an `async` function with a connected `client`. A comment
+This is how you read the setpoint at each level:
+
+```py
+import struct
+from typing import Annotated
+
+from aiomb import Register, Specification
+from aiomb.functions import ReadHoldingRegisters
+
+# Level 1, requests and responses: you convert the bytes yourself
+response = await client.request(ReadHoldingRegisters(address=0, quantity=1))
+setpoint = struct.unpack(">H", response.values)[0] / 10
+
+# Level 2, simple data types: you only scale the value
+setpoint = await client.read_u16(address=0) / 10
+
+# Level 3, registers: describe a value once, and use it anywhere
+SETPOINT = Register(address=0, gain=10, min=5, max=80)
+setpoint = await client.read(SETPOINT)
+
+
+# Level 4, specifications: describe the device once, and read all its values together
+class Boiler(Specification):
+    setpoint: Annotated[float, Register(address=0, gain=10, min=5, max=80)]
+    energy: Annotated[float, Register(address=1, dtype="f32")]
+
+
+boiler = await client.read(Boiler)
+setpoint = boiler.setpoint
+```
+
+| Level | You work with | It adds checks on | Use it for |
+| ----- | ------------- | ----------------- | ---------- |
+| [1. Requests and responses](#level-1-requests-and-responses) | `ReadHoldingRegisters(...)` and bytes | The protocol | Servers, gateways, protocol tests |
+| [2. Simple data types](#level-2-simple-data-types) | `client.read_u16(...)` | The size and range of data types | Scripts, exploring a device |
+| [3. Registers](#level-3-registers) | `client.read(SETPOINT)` | The meaning of a value | A few values, chosen at runtime |
+| [4. Specifications](#level-4-specifications) | `client.read(Boiler)` | The description as a whole | Applications that use many values |
+
+Each level is built on the one before it, so **the checks add up**: a specification also has
+all the checks of levels 1 to 3. You can mix them freely on the same client. If you are not sure, start with a
+specification for an application, and with simple data types for anything else.
+
+### What do you want to read?
+
+| To read | Simple data types | Registers and specifications |
+| ------- | ----------------- | ---------------------------- |
+| A number | `read_u16(0)`, `read_f32(0)` | `Register(address=0, dtype="f32")` |
+| Several numbers in a row | `read_f32s(0, count=3)` | `read_block(register, count=3)`, or several fields |
+| A scaled number | Scale it yourself | `Register(address=0, gain=10)` |
+| An input register | `read_u16(0, table="input")` | `Register(address=0, table="input")` |
+| Text or bytes | `read_str(0, quantity=8)`, `read_bytes(0, quantity=3)` | `String(address=0, quantity=8)`, `Bytes(address=0, quantity=3)` |
+| Bits of a register | `read_bits(0)` | A `Flag` as [enum](guide/registers.md#enums) |
+| A coil or discrete input | `read_coils(0)`, `read_discrete_inputs(0)` | `Coil(address=0)`, `DiscreteInput(address=0)` |
+| Values of different types at once | Several requests | A [specification](guide/specifications.md) |
+
+To read a value without writing any code, use the [command line](guide/cli.md).
+
+The examples below assume that they run in an `async` function with a connected `client`. A comment
 such as `# raises ValueError` marks a line that fails.
 
 ## Level 1: requests and responses

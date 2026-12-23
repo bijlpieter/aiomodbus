@@ -63,7 +63,7 @@ aiomb read 127.0.0.1:5020 100 --type f32
 
 ## Documentation
 
-Start with [levels of abstraction](https://github.com/bijlpieter/aiomodbus/blob/main/docs/levels.md),
+Start with the [overview](https://github.com/bijlpieter/aiomodbus/blob/main/docs/levels.md),
 which compares the ways to read and write values and when to use each. The guides cover the details:
 
 - [Client](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/client.md): connection, data

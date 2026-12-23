@@ -46,7 +46,7 @@ asyncio.run(main())
 
 ## Where to go next
 
-- **[Levels of abstraction](levels.md)** compares the ways to read and write values, from raw
+- The **[overview](levels.md)** compares the ways to read and write values, from raw
   requests to a class that describes your device. Start here to choose the one that fits.
 - The guides cover each part in detail: the [client](guide/client.md),
   [registers](guide/registers.md), [specifications](guide/specifications.md),
