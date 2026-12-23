@@ -138,6 +138,12 @@ The [`byteorder`, `wordorder`](guide/client.md#byte-and-word-order) and
 [`addressing`](guide/client.md#addressing) are options of the client, so you set those once instead
 of handling them for every value. See [Client](guide/client.md) for all the methods.
 
+!!! note "Raw bytes keep their order"
+
+    The byte and word order apply to the methods for data types, and to specifications. They do not apply to
+    methods that work with raw bytes, such as `read_holding_registers`, `read_input_registers` and
+    [`client.request`](guide/requests.md). See [where it applies](guide/client.md#where-it-applies).
+
 ### What it checks
 
 **When writing**, each value should fit its data type:

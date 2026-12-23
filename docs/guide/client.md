@@ -160,6 +160,35 @@ Note that `wordorder="<"` swaps the words *relative to* `byteorder`.
 client = AIOModbusClient(host="127.0.0.1", port=5020, wordorder="<")
 ```
 
+### Where it applies
+
+The order only applies if `aiomb` converts the value for you. Methods that work with raw bytes send and return
+them exactly as they are on the wire:
+
+| Method                                                            | `byteorder`   | `wordorder` |
+| ----------------------------------------------------------------- | ------------- | ----------- |
+| Data types, such as `read_f32` and `write_u32s`                   | Yes           | Yes         |
+| A `Register`, on its own or in a specification                    | Yes           | Yes         |
+| `read_bits`                                                       | Yes           | No          |
+| `write_single_register`                                           | Not for `bytes` | No        |
+| `read_holding_registers`, `read_input_registers`, `write_multiple_registers` | No | No          |
+| `client.request`, with your own [requests](requests.md)           | No            | No          |
+| Text and bytes: `read_str`, `read_bytes`, `String` and `Bytes`    | No            | No          |
+
+Types of 16 bits only have a byte order, as they fit in one register. 8-bit values have neither: the first one
+is always the high byte of the register. Coils and discrete inputs are single bits, so they have no order.
+
+```py
+client = AIOModbusClient(host="127.0.0.1", port=5020, wordorder="<")
+
+await client.write_u32s(address=40, data=0xAABBCCDD)
+print(hex(await client.read_u32(address=40)))  #> 0xaabbccdd
+
+# The raw bytes still have their words swapped
+response = await client.read_holding_registers(address=40, quantity=2)
+print(response.values.hex(" "))  #> cc dd aa bb
+```
+
 ## Addressing
 
 Device manuals number their registers in different ways. `addressing` sets the offset that
