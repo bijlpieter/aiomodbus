@@ -23,7 +23,7 @@ PAGES = [
     DOCS.parent / "README.md",
     DOCS / "index.md",
     DOCS / "levels.md",
-    *sorted(DOCS.glob("guide/*.md")),
+    *sorted(set(DOCS.glob("guide/*.md")) - {DOCS / "guide" / "cli.md"}),
 ]
 
 

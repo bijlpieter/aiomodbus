@@ -54,6 +54,13 @@ async def main():
 asyncio.run(main())
 ```
 
+There is also a small command line tool, for a quick test without writing code:
+
+```
+aiomb serve
+aiomb read 127.0.0.1:5020 100 --type f32
+```
+
 ## Documentation
 
 Start with [levels of abstraction](https://github.com/bijlpieter/aiomodbus/blob/main/docs/levels.md),
@@ -71,6 +78,8 @@ which compares the ways to read and write values and when to use each. The guide
   to one or more devices
 - [Errors](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/errors.md): what can be raised,
   and when
+- [Command line](https://github.com/bijlpieter/aiomodbus/blob/main/docs/guide/cli.md): reading, writing
+  and serving without code
 
 ## Development
 

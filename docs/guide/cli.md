@@ -1,0 +1,80 @@
+# Command line
+
+Installing `aiomb` also adds a small command line tool, to try out a device or to run a server without
+writing any code. If your terminal cannot find it, use `python -m aiomb` instead of `aiomb`.
+
+```
+aiomb serve
+```
+
+This runs a server on port 5020 that stores values in memory, and logs each request. In another terminal:
+
+```
+aiomb write 127.0.0.1:5020 100 21.5 --type f32
+aiomb read 127.0.0.1:5020 100 --type f32
+```
+
+The second command prints `100: 21.5`, the address and the value. Add `--help` to any command to see all its
+options.
+
+## Reading
+
+Give the host and the address. The port is 502, unless you add another one to the host:
+
+```
+aiomb read 192.168.1.50 0                            # one u16 from a holding register
+aiomb read 192.168.1.50 100 --type i32 --gain 10     # a scaled value
+aiomb read 192.168.1.50 0 --count 10 --table input   # 10 input registers
+aiomb read 192.168.1.50 0 --count 8 --table coil     # 8 coils
+aiomb read 192.168.1.50 200 --type str --count 8     # text from 8 registers
+aiomb read 192.168.1.50 0 --watch 2                  # repeat every 2 seconds
+```
+
+| Option         | Values                                                                       |
+| -------------- | ---------------------------------------------------------------------------- |
+| `--type`       | A data type such as `u16` (default), `i32` or `f32`, or `str`, `bytes` or `bits` |
+| `--count`      | The number of values, or for `str` and `bytes` the number of registers       |
+| `--table`      | `holding` (default), `input`, `coil` or `discrete`                           |
+| `--gain`       | The stored value is divided by this                                          |
+| `--uid`        | The unit ID, 1 by default                                                    |
+| `--byteorder`, `--wordorder` | `big` (default) or `little`, see [byte and word order](client.md#byte-and-word-order) |
+| `--addressing` | `zero-based` (default), `one-based` or `prefix-convention`, see [addressing](client.md#addressing) |
+| `--timeout`    | In seconds, 5 by default                                                     |
+| `--watch`      | Repeat after this many seconds, until you press Ctrl+C                       |
+
+`--type bits` shows the bits of each register, with bit 0 on the right. If you do not know how a device
+stores its values, try a few types and word orders until the value makes sense.
+
+## Writing
+
+Add one or more values after the address. The options are the same, except for `--watch`:
+
+```
+aiomb write 192.168.1.50 0 21.5 --gain 10            # stored as 215
+aiomb write 192.168.1.50 0 1 2 0xff                  # 3 registers
+aiomb write 192.168.1.50 0 on off --table coil       # 2 coils
+aiomb write 192.168.1.50 200 "Boiler 1" --type str --count 8
+aiomb write 192.168.1.50 210 "01 23 45 67" --type bytes
+```
+
+- For text, `--count` fills up the remaining registers with null characters. Without it, only the registers of
+  the new text are written, so the end of a longer old text would remain.
+- Registers are always written with function code 16, and coils with function code 15.
+
+Values that do not fit their type are refused, but the tool does not know the limits of your device. Check its
+manual before you write to it.
+
+## Serving
+
+```
+aiomb serve --host 0.0.0.0 --port 5020
+```
+
+The server is an [`AIOModbusDummy`](server.md#testing-without-a-device): coils and holding registers start
+empty and are lost when it stops, input registers contain their own address, and discrete inputs are on for
+odd addresses. By default only programs on the same computer can connect, `--host 0.0.0.0` also allows others.
+
+## In scripts
+
+Values are printed to the standard output, and errors to the standard error output. The exit code is 0 if the
+command succeeded, 1 if it failed, and 2 if the options are not valid.

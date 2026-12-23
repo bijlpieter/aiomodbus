@@ -12,6 +12,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.14.0"
 
+[project.scripts]
+aiomb = "aiomb.cli:main"
+
 [dependency-groups]
 docs = ["mkdocstrings-python>=2", "ruff", "zensical>=0.1"]
 dev = ["pydantic>=2", "pymodbus>=3.16,<4", "pytest", "pytest-asyncio", "pytest-cov"]
