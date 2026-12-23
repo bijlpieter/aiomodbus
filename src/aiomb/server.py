@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import struct
-import traceback
 from contextlib import suppress
 from typing import Any, Literal, Self
 
@@ -33,8 +32,8 @@ from aiomb.register import (
     BitTable,
     RegisterTable,
     Table,
-    decode_values,
-    encode_values,
+    decode_raw,
+    encode_raw,
 )
 from aiomb.specification import Field, Specification, _set_value
 from aiomb.util import Addressing, Order, get_offsets
@@ -265,9 +264,6 @@ class AIOModbusServer:
         except ModbusException as e:
             logger.debug(f"Invalid request: {pdu.hex()} ({e!r})")
             response = e
-        except (ValueError, struct.error) as e:
-            logger.debug(f"Malformed request: {pdu.hex()} ({e!r})")
-            response = IllegalDataValueException(pdu[0])
         else:
             response = await self._handle_request(request, mbap.unit_id)
 
@@ -290,15 +286,11 @@ class AIOModbusServer:
             response = self._TIMEOUT_EXCEPTION(request.FUNCTION_CODE)
         except ModbusException as e:
             logger.debug(f"Handler returned ModbusException: {e!r}")
-            response = e
-            if e.fc() == 0:  # Not a change of `e`, as it can be raised more than once
-                response = ModbusException(
-                    request.FUNCTION_CODE, str(e), e.exception_code
-                )
+            # Not a change of `e`, as the same one can be raised more than once
+            response = ModbusException(request.FUNCTION_CODE, str(e), e.exception_code)
         except Exception as e:
-            logger.error(f"Handler raised unexpected exception: {e!r}")
+            logger.exception(f"Handler raised unexpected exception: {e!r}")
             response = ServerDeviceFailureException(request.FUNCTION_CODE)
-            traceback.print_exc()
         if response.fc() != request.FUNCTION_CODE:
             logger.error("Internal error, response FC not equal request FC")
             response = ServerDeviceFailureException(request.FUNCTION_CODE)
@@ -353,11 +345,10 @@ class AIOModbusServer:
         if self._server is not None:
             return
 
+        self._is_serving = True  # Clients can connect before `start_server` returns
         self._server = await asyncio.start_server(
             self._on_connect, self._host, self._port
         )
-
-        self._is_serving = True
 
     async def close(self) -> None:
         """Disconnect all clients and stop listening."""
@@ -365,6 +356,7 @@ class AIOModbusServer:
             return
 
         self._is_serving = False
+        self._server.close()  # First, so that no new clients connect
 
         for handler in self._tasks:
             handler.cancel()
@@ -372,7 +364,6 @@ class AIOModbusServer:
             asyncio.gather(*self._tasks, return_exceptions=True), timeout=3
         )
 
-        self._server.close()
         await self._server.wait_closed()
 
         self._server = None
@@ -551,8 +542,7 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
     Serves the values of a specification. Changes to `values` are visible to clients
     right away, and values that clients write end up in `values`.
 
-    Override `on_write` to respond to writes. The methods for each type of request, such
-    as `read_coils_request`, are not used.
+    Override `on_write` to respond to writes.
     """
 
     def __init__(
@@ -601,29 +591,58 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
         matter, as it is replaced by that of the request.
         """
 
-    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
-        match request:
-            case ReadCoils():
-                return request.make_response(self._read_bits("coil", request))
-            case ReadDiscreteInputs():
-                return request.make_response(self._read_bits("discrete", request))
-            case ReadHoldingRegisters():
-                return request.make_response(self._read_registers("holding", request))
-            case ReadInputRegisters():
-                return request.make_response(self._read_registers("input", request))
-            case WriteSingleCoil():
-                await self._write_bits(request, [request.value], uid)
-                return request.expected_response()
-            case WriteMultipleCoils():
-                await self._write_bits(request, request.values, uid)
-                return request.expected_response()
-            case WriteSingleRegister():
-                await self._write_registers(request, request.value, uid)
-                return request.expected_response()
-            case WriteMultipleRegisters():
-                await self._write_registers(request, request.values, uid)
-                return request.expected_response()
-        raise IllegalFunctionException(request.FUNCTION_CODE)
+    async def read_coils_request(
+        self, address: int, quantity: int, uid: int
+    ) -> list[bool]:
+        return self._read_bits("coil", address, quantity)
+
+    async def read_discrete_inputs_request(
+        self, address: int, quantity: int, uid: int
+    ) -> list[bool]:
+        return self._read_bits("discrete", address, quantity)
+
+    async def read_holding_registers_request(
+        self, address: int, quantity: int, uid: int
+    ) -> bytes:
+        return self._read_registers("holding", address, quantity)
+
+    async def read_input_registers_request(
+        self, address: int, quantity: int, uid: int
+    ) -> bytes:
+        return self._read_registers("input", address, quantity)
+
+    async def write_multiple_coils_request(
+        self, address: int, values: list[bool], uid: int
+    ) -> None:
+        addresses = self._get_addresses("coil", address, len(values))
+        items = self._find("coil", addresses, allow_gaps=False)
+        changes = {item.name: values[item.start - addresses.start] for item in items}
+        await self._store(changes, uid)
+
+    async def write_multiple_registers_request(
+        self, address: int, values: bytes, uid: int
+    ) -> None:
+        addresses = self._get_addresses("holding", address, len(values) // 2)
+        start = addresses.start * 2
+        changes: dict[str, Any] = {}
+        for item in self._find("holding", addresses, allow_gaps=False):
+            assert not isinstance(item.location, Bit)
+            if item.start < start or item.end > start + len(values):
+                raise IllegalDataAddressException(
+                    message=f"Only part of the registers of {item.name} are written"
+                )
+            raw = decode_raw(
+                item.location,
+                values[item.start - start : item.end - start],
+                self.byteorder,
+                self.wordorder,
+            )[0]
+            try:
+                item.location.check_raw(raw)
+            except ValueError as e:
+                raise IllegalDataValueException(message=f"{item.name}: {e}") from e
+            changes[item.name] = item.location.from_raw(raw)
+        await self._store(changes, uid)
 
     def _map_fields(self, table: Table) -> dict[int, list[Field]]:
         """The fields at each address. Gaps that can be read have no fields."""
@@ -653,103 +672,52 @@ class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
             previous = item
         return result
 
-    def _find(
-        self, table: Table, addresses: range, fc: int, allow_gaps: bool
-    ) -> list[Field]:
+    def _find(self, table: Table, addresses: range, allow_gaps: bool) -> list[Field]:
         """The fields at a range of addresses, raises if any address does not exist."""
         items: dict[str, Field] = {}
         for address in addresses:
             found = self._fields[table].get(address)
             if found is None or (not found and not allow_gaps):
-                raise IllegalDataAddressException(fc, f"No {table} address {address}")
+                raise IllegalDataAddressException(
+                    message=f"No {table} address {address}"
+                )
             items |= {item.name: item for item in found}
         return list(items.values())
 
     def _encode(self, item: Field) -> bytes:
         assert not isinstance(item.location, Bit)
         raw = item.to_raw(self.values)
-        return encode_values(item.location, [raw], self.byteorder, self.wordorder)
+        return encode_raw(item.location, [raw], self.byteorder, self.wordorder)
 
-    def _get_addresses(self, table: Table, addresses: range) -> range:
+    def _get_addresses(self, table: Table, address: int, quantity: int) -> range:
         """Convert the addresses of a request to those of the specification."""
-        offset = self._offsets[table]
-        return range(addresses.start + offset, addresses.stop + offset)
+        start = address + self._offsets[table]
+        return range(start, start + quantity)
 
-    def _read_bits(
-        self, table: BitTable, request: ReadCoils | ReadDiscreteInputs
-    ) -> list[bool]:
+    def _read_bits(self, table: BitTable, address: int, quantity: int) -> list[bool]:
         self.values._check_lengths()
-        addresses = self._get_addresses(table, request.range())
-        bits = [False] * request.quantity
-        for item in self._find(
-            table, addresses, request.FUNCTION_CODE, allow_gaps=True
-        ):
+        addresses = self._get_addresses(table, address, quantity)
+        bits = [False] * quantity
+        for item in self._find(table, addresses, allow_gaps=True):
             bits[item.start - addresses.start] = item.to_raw(self.values)
         return bits
 
     def _read_registers(
-        self, table: RegisterTable, request: ReadHoldingRegisters | ReadInputRegisters
+        self, table: RegisterTable, address: int, quantity: int
     ) -> bytes:
         self.values._check_lengths()
-        addresses = self._get_addresses(table, request.range())
+        addresses = self._get_addresses(table, address, quantity)
         start = addresses.start * 2
-        data = bytearray(request.quantity * 2)
-        for item in self._find(
-            table, addresses, request.FUNCTION_CODE, allow_gaps=True
-        ):
+        data = bytearray(quantity * 2)
+        for item in self._find(table, addresses, allow_gaps=True):
             # Requests can start or end halfway a value
             for index, byte in enumerate(self._encode(item), item.start - start):
                 if 0 <= index < len(data):
                     data[index] = byte
         return bytes(data)
 
-    async def _write_bits(
-        self,
-        request: WriteSingleCoil | WriteMultipleCoils,
-        bits: list[bool],
-        uid: int,
-    ) -> None:
-        fc = request.FUNCTION_CODE
-        addresses = self._get_addresses("coil", request.range())
-        items = self._find("coil", addresses, fc, allow_gaps=False)
-        changes = {item.name: bits[item.start - addresses.start] for item in items}
-        await self._store(changes, uid, fc)
-
-    async def _write_registers(
-        self,
-        request: WriteSingleRegister | WriteMultipleRegisters,
-        data: bytes,
-        uid: int,
-    ) -> None:
-        fc = request.FUNCTION_CODE
-        addresses = self._get_addresses("holding", request.range())
-        start = addresses.start * 2
-        changes: dict[str, Any] = {}
-        for item in self._find("holding", addresses, fc, allow_gaps=False):
-            assert not isinstance(item.location, Bit)
-            if item.start < start or item.end > start + len(data):
-                raise IllegalDataAddressException(
-                    fc, f"Only part of the registers of {item.name} are written"
-                )
-            raw = decode_values(
-                item.location,
-                data[item.start - start : item.end - start],
-                self.byteorder,
-                self.wordorder,
-            )[0]
-            try:
-                item.location.check_raw(raw)
-            except ValueError as e:
-                raise IllegalDataValueException(fc, f"{item.name}: {e}") from e
-            changes[item.name] = item.location.from_raw(raw)
-        await self._store(changes, uid, fc)
-
-    async def _store(self, changes: dict[str, Any], uid: int, fc: int) -> None:
+    async def _store(self, changes: dict[str, Any], uid: int) -> None:
         self.values._check_lengths()
-        try:
-            await self.on_write(changes, uid)
-        except ModbusException as e:
-            e.function_code = fc | 0x80  # Not known to `on_write`
-            raise
+        await self.on_write(changes, uid)
         for name, value in changes.items():
             _set_value(self.values, name, value)

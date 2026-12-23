@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from dict_server import DictServer
+from helpers import DictServer, generate_response
 
 from aiomb import AIOModbusClient, AIOModbusServer
 from aiomb.cli import (
@@ -156,7 +156,7 @@ async def test_watch_continues_after_success(server, monkeypatch, capsys):
         count += 1
         if count == 2:
             raise IllegalDataAddressException(request.FUNCTION_CODE)
-        return request.dummy_response()
+        return generate_response(request)
 
     monkeypatch.setattr(DictServer, "handle", handle)
     argv = ["read", f"127.0.0.1:{server.port}", "5", "--watch=0.01"]
@@ -178,7 +178,7 @@ async def test_connection_errors(capsys):
     class SlowServer(AIOModbusServer):
         async def handle(self, request, uid):
             await asyncio.sleep(1)
-            return request.dummy_response()
+            return generate_response(request)
 
     async with SlowServer(port=0) as server:
         target = f"127.0.0.1:{server.port}"
@@ -288,7 +288,7 @@ def test_describe(request_, result, text):
 
 def test_describe_many_values():
     request = ReadInputRegisters(0, 20)
-    response = request.dummy_response()
+    response = generate_response(request)
     assert describe(request, 1, response).endswith(" 14 15 ... (4 more)")
     assert describe(request, 1, response, verbose=True).endswith(" 17 18 19")
 

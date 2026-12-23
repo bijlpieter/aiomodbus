@@ -4,7 +4,7 @@ from typing import Annotated, ClassVar
 
 import pytest
 
-from dict_server import DictServer
+from helpers import DictServer
 
 from aiomb import AIOModbusClient, Base, Register, Specification
 from aiomb.functions import ModbusRequest, ModbusResponse

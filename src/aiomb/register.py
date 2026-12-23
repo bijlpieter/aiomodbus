@@ -8,7 +8,15 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 
-from aiomb.util import Order, decode, encode, swap_bytes
+from aiomb.functions import WriteMultipleRegisters
+from aiomb.util import (
+    Order,
+    check_orders,
+    count_registers,
+    decode,
+    encode,
+    swap_bytes,
+)
 
 type RealDType = Literal[
     "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f16", "f32", "f64"
@@ -37,11 +45,9 @@ _FORMATS = _INTEGER_FORMATS | {
 }
 
 
-def check_orders(byteorder: Order | None, wordorder: Order | None) -> None:
-    """Raises a `ValueError` if an order is not valid."""
-    for name, order in (("byteorder", byteorder), ("wordorder", wordorder)):
-        if order not in ("<", ">", None):
-            raise ValueError(f'The {name} should be "<" or ">": {order!r}')
+def _check_table(table: str) -> None:
+    if table not in ("holding", "input"):
+        raise ValueError(f"Unknown table: {table!r}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,8 +168,7 @@ class Register[T]:
     def __post_init__(self) -> None:
         if self.dtype not in _FORMATS:
             raise ValueError(f"Unknown dtype: {self.dtype!r}")
-        if self.table not in ("holding", "input"):
-            raise ValueError(f"Unknown table: {self.table!r}")
+        _check_table(self.table)
         if self.gain == 0:
             raise ValueError("Gain must not be 0")
         check_orders(self.byteorder, self.wordorder)
@@ -229,13 +234,7 @@ class Register[T]:
 
     def quantity(self, count: int = 1) -> int:
         """The number of 16-bit registers that `count` values take up."""
-        size = struct.calcsize(f">{count}{self.fmt}")
-        if size % 2 != 0:
-            raise ValueError(
-                f"{self.dtype} values must be read and written in even numbers,"
-                " as each register holds two"
-            )
-        return size // 2
+        return count_registers(self.fmt, count)
 
     def _as_stored(self, raw: Any) -> Any:
         """The value after encoding and decoding it, as float dtypes lose precision."""
@@ -337,7 +336,7 @@ class Data[T]:
     # The size of an address, in bytes
     UNIT: ClassVar[int] = 2
     # The most registers that fit in a write request
-    MAX_QUANTITY: ClassVar[int] = 123
+    MAX_QUANTITY: ClassVar[int] = WriteMultipleRegisters.MAX_QUANTITY
 
     address: int
     quantity: int
@@ -345,17 +344,10 @@ class Data[T]:
     byteorder: Order = ">"
 
     def __post_init__(self) -> None:
-        if self.table not in ("holding", "input"):
-            raise ValueError(f"Unknown table: {self.table!r}")
-        if self.byteorder not in ("<", ">"):
-            raise ValueError(f'The byteorder should be "<" or ">": {self.byteorder!r}')
+        _check_table(self.table)
+        check_orders(self.byteorder)
         if not (1 <= self.quantity <= self.MAX_QUANTITY):
             raise ValueError(f"Quantity must be between 1 and {self.MAX_QUANTITY}")
-
-    @property
-    def fmt(self) -> str:
-        """The struct format of a single value."""
-        return f"{self.size}s"
 
     @property
     def size(self) -> int:
@@ -489,35 +481,72 @@ class DiscreteInput(Bit):
 type Location = Register[Any] | Data[Any] | Bit
 
 
-def encode_values(
+def to_raw_values(target: Location, value: Any) -> list[Any]:
+    """Convert one value or a sequence of them to stored ones, and check them."""
+    # Text and bytes are sequences as well, but a single value here
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes):
+        value = [value]
+    return [target.to_raw(v) for v in value]
+
+
+def encode_raw(
     target: Register[Any] | Data[Any],
     raw: Sequence[Any],
     byteorder: Order,
     wordorder: Order,
 ) -> bytes:
     """
-    Convert consecutive stored values to bytes. The orders are those of the client or
-    server, which the register can override. They do not apply to text and bytes.
+    Convert stored values to the bytes of registers. The orders are those of the client
+    or server, which a `Register` can override. They do not apply to text and bytes.
     """
     if isinstance(target, Data):
         data = b"".join(raw)
         return swap_bytes(data) if target.byteorder == "<" else data
-    byteorder = target.byteorder or byteorder
-    wordorder = target.wordorder or wordorder
-    return encode(target.fmt * len(raw), raw, byteorder, wordorder)
+    return encode(
+        target.fmt, raw, target.byteorder or byteorder, target.wordorder or wordorder
+    )
 
 
-def decode_values(
+def decode_raw(
     target: Register[Any] | Data[Any],
     data: bytes,
     byteorder: Order,
     wordorder: Order,
 ) -> tuple[Any, ...]:
-    """The reverse of `encode_values`."""
-    count = len(data) // target.size
+    """The reverse of `encode_raw`."""
     if isinstance(target, Data):
-        data = swap_bytes(data) if target.byteorder == "<" else data
-        return struct.unpack(target.fmt * count, data)
-    byteorder = target.byteorder or byteorder
-    wordorder = target.wordorder or wordorder
-    return decode(target.fmt * count, data, byteorder, wordorder)
+        if target.byteorder == "<":
+            data = swap_bytes(data)
+        size = target.size
+        return tuple(data[i : i + size] for i in range(0, len(data), size))
+    return decode(
+        target.fmt, data, target.byteorder or byteorder, target.wordorder or wordorder
+    )
+
+
+def encode_values(
+    target: Register[Any] | Data[Any], value: Any, byteorder: Order, wordorder: Order
+) -> bytes:
+    """
+    Convert one value or a sequence of them to the bytes of whole registers. Raises a
+    `ValueError` if a value is not allowed.
+    """
+    raw = to_raw_values(target, value)
+    if isinstance(target, Register):
+        target.quantity(len(raw))  # Raises if the values do not fill registers
+    return encode_raw(target, raw, byteorder, wordorder)
+
+
+def decode_values[T](
+    target: Register[T] | Data[T], data: bytes, byteorder: Order, wordorder: Order
+) -> tuple[T, ...]:
+    """The reverse of `encode_values`. This does not check any limits."""
+    raw = decode_raw(target, data, byteorder, wordorder)
+    return tuple(target.from_raw(value) for value in raw)
+
+
+def get_quantity(target: Register[Any] | Data[Any], count: int) -> int:
+    """The number of registers that `count` values take up."""
+    if isinstance(target, Register):
+        return target.quantity(count)
+    return target.quantity * count

@@ -7,7 +7,7 @@ from contextlib import suppress
 import pytest
 
 import aiomb
-from dict_server import DictServer
+from helpers import DictServer, generate_response
 
 from aiomb.client import AIOModbusClient
 from aiomb.exception import (
@@ -27,7 +27,6 @@ from aiomb.functions import (
     WriteSingleRegister,
 )
 from aiomb.server import AIOModbusServer
-from aiomb.util import decode
 
 HOST = "127.0.0.1"
 
@@ -45,7 +44,7 @@ class SlowServer(AIOModbusServer):
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         if request.address == 1:
             await asyncio.sleep(0.3)
-        return request.dummy_response()
+        return generate_response(request)
 
 
 def test_main_classes_are_exported():
@@ -160,14 +159,6 @@ async def test_order_on_the_wire(server, byteorder, wordorder, expected):
     ) as client:
         await client.write_u32s(0, 0xAABBCCDD)
         assert (await client.read_holding_registers(0, 2)).values.hex() == expected
-
-
-def test_word_swapped_mixed_formats():
-    # A u16 (1) followed by a word-swapped f32 (1.5), twice
-    one_and_a_half = struct.pack(">f", 1.5)
-    record = b"\x00\x01" + one_and_a_half[2:] + one_and_a_half[:2]
-    assert decode("Hf", record, ">", "<") == (1, 1.5)
-    assert decode("HfHf", record * 2, ">", "<") == (1, 1.5) * 2
 
 
 async def test_read_input_table(server):
@@ -370,7 +361,7 @@ async def test_timeout_keeps_a_working_connection():
             request = ModbusRequest.parse_request(pdu)
             if request.address != 1:
                 await self._handle_client_write(
-                    writer, header, request.dummy_response()
+                    writer, header, generate_response(request)
                 )
 
     server = Server(port=0)

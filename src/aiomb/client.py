@@ -4,7 +4,7 @@ import asyncio
 import struct
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
-from typing import Any, Literal, Self, overload
+from typing import Any, Self, overload
 
 from aiomb.exception import IllegalDataAddressException, ServerResponseError
 from aiomb.functions import (
@@ -39,9 +39,20 @@ from aiomb.register import (
     RegisterTable,
     decode_values,
     encode_values,
+    get_quantity,
+    to_raw_values,
 )
 from aiomb.specification import Base, Specification, get_base_offsets
-from aiomb.util import Addressing, decode, encode, get_offsets, swap_bytes
+from aiomb.util import (
+    Addressing,
+    Order,
+    check_orders,
+    count_registers,
+    decode,
+    encode,
+    get_offsets,
+    swap_bytes,
+)
 
 # None is a valid value, for registers with a nan
 _MISSING: Any = object()
@@ -67,12 +78,7 @@ class Connection:
         self._is_retired = False
         self.received = 0  # Number of responses, including those that came too late
         self._pending: dict[int, asyncio.Future[tuple[MBAPHeader, bytes]]] = {}
-
-        # First in, first out: an ID is reused as late as possible, so that a late
-        # response to an abandoned request is not mistaken for that of a newer one.
-        self._transaction_ids: asyncio.Queue[int] = asyncio.Queue()
-        for transaction_id in range(1, 0x10000):
-            self._transaction_ids.put_nowait(transaction_id)
+        self._last_transaction_id = 0
 
         self._reader_task = asyncio.create_task(self._read_loop())
         self._start_idle_timer()
@@ -114,25 +120,37 @@ class Connection:
                 else:
                     self._start_idle_timer()
 
+    def _next_transaction_id(self) -> int:
+        """
+        Count from 1 to 65535 and start again, so an ID is reused as late as possible.
+        That way, a late response to an abandoned request is not mistaken for that of a
+        newer one.
+        """
+        if len(self._pending) >= 0xFFFF:
+            raise ConnectionError("Too many requests in progress")
+        while True:
+            self._last_transaction_id = self._last_transaction_id % 0xFFFF + 1
+            if self._last_transaction_id not in self._pending:
+                return self._last_transaction_id
+
     async def _request(self, uid: int, pdu: bytes) -> tuple[MBAPHeader, bytes]:
-        transaction_id = await self._transaction_ids.get()
+        if self.is_closing():
+            raise ConnectionError("Connection is closed")
+        transaction_id = self._next_transaction_id()
+        header = MBAPHeader(
+            transaction_id=transaction_id,
+            protocol_id=0,
+            length=1 + len(pdu),
+            unit_id=uid,
+        )
+        future = asyncio.get_running_loop().create_future()
+        self._pending[transaction_id] = future
         try:
-            if self.is_closing():
-                raise ConnectionError("Connection is closed")
-            header = MBAPHeader(
-                transaction_id=transaction_id,
-                protocol_id=0,
-                length=1 + len(pdu),
-                unit_id=uid,
-            )
-            future = asyncio.get_running_loop().create_future()
-            self._pending[transaction_id] = future
             self._writer.write(header.to_bytes() + pdu)
             await self._writer.drain()
             return await future
         finally:
-            self._pending.pop(transaction_id, None)
-            self._transaction_ids.put_nowait(transaction_id)
+            del self._pending[transaction_id]
 
     async def _read_loop(self) -> None:
         """
@@ -235,19 +253,20 @@ class AIOModbusClient:
         host: str,
         port: int = 502,
         uid: int = 1,
-        byteorder: Literal["<", ">"] = ">",
-        wordorder: Literal["<", ">"] = ">",
+        byteorder: Order = ">",
+        wordorder: Order = ">",
         addressing: Addressing = "zero-based",
         timeout: float | None = 10.0,
         idle_timeout: float | None = 300.0,
     ):
+        check_orders(byteorder, wordorder)
         self.host = host
         self.port = port
         self.uid = uid
         self.timeout = timeout
         self.idle_timeout = idle_timeout
-        self.byteorder: Literal["<", ">"] = byteorder
-        self.wordorder: Literal["<", ">"] = wordorder
+        self.byteorder: Order = byteorder
+        self.wordorder: Order = wordorder
         self.coil_offset, self.di_offset, self.holding_offset, self.input_offset = (
             get_offsets(addressing)
         )
@@ -361,13 +380,9 @@ class AIOModbusClient:
         table: RegisterTable,
     ) -> tuple[Any, ...]:
         """Read `count` values of a struct format character."""
-        quantity, remainder = divmod(count * struct.calcsize(f">{dtype}"), 2)
-        if remainder != 0:
-            raise ValueError(
-                "8-bit values must be read in even numbers, as each register holds two"
-            )
+        quantity = count_registers(dtype, count)
         data = await self._read_registers(table, address, quantity, uid)
-        return self._unpack(f"{count}{dtype}", data)
+        return decode(dtype, data, self.byteorder, self.wordorder)
 
     async def read_bytes(
         self,
@@ -390,7 +405,7 @@ class AIOModbusClient:
         *,
         uid: int | None = None,
         table: RegisterTable = "holding",
-        byteorder: Literal["<", ">"] = ">",
+        byteorder: Order = ">",
         encoding: str = "utf-8",
         errors: str = "strict",
     ) -> str:
@@ -401,8 +416,7 @@ class AIOModbusClient:
         The orders of the client do not apply. Use `byteorder="<"` here if the two bytes
         of each register are swapped, such as "BA" instead of "AB".
         """
-        if byteorder not in ("<", ">"):
-            raise ValueError(f'The byteorder should be "<" or ">": {byteorder!r}')
+        check_orders(byteorder)
         data = await self._read_registers(table, address, quantity, uid)
         if byteorder == "<":
             data = swap_bytes(data)
@@ -685,12 +699,6 @@ class AIOModbusClient:
         )
         return await self.request(request, uid=uid)
 
-    def _pack(self, fmt: str, data: Sequence[Any]) -> bytes:
-        return encode(fmt, data, self.byteorder, self.wordorder)
-
-    def _unpack(self, fmt: str, data: bytes) -> tuple[Any, ...]:
-        return decode(fmt, data, self.byteorder, self.wordorder)
-
     async def _write_sequence[T](
         self, address: int, dtype: str, data: T | Sequence[T], uid: int | None = None
     ) -> WriteMultipleRegistersResponse:
@@ -698,11 +706,8 @@ class AIOModbusClient:
         Write one or more values of a struct format character to holding registers.
         """
         data = [data] if not isinstance(data, Sequence) else data
-        values = self._pack(f"{len(data)}{dtype}", data)
-        request = _create_request(
-            WriteMultipleRegisters, address, self.holding_offset, values
-        )
-        return await self.request(request, uid=uid)
+        values = encode(dtype, data, self.byteorder, self.wordorder)
+        return await self.write_multiple_registers(address, values, uid)
 
     async def write_i8s(
         self, address: int, data: int | Sequence[int], uid: int | None = None
@@ -856,13 +861,9 @@ class AIOModbusClient:
             return tuple(
                 await self._read_bit_table(target.table, target.address, count, uid)
             )
-        if isinstance(target, Data):
-            quantity = target.quantity * count
-        else:
-            quantity = target.quantity(count)
+        quantity = get_quantity(target, count)
         data = await self._read_registers(target.table, target.address, quantity, uid)
-        raw = decode_values(target, data, self.byteorder, self.wordorder)
-        return tuple(target.from_raw(value) for value in raw)
+        return decode_values(target, data, self.byteorder, self.wordorder)
 
     @overload
     async def write(
@@ -909,16 +910,10 @@ class AIOModbusClient:
 
         if target.table in ("input", "discrete"):
             raise ValueError("Input registers and discrete inputs are read-only")
-        # Text and bytes are sequences as well, but a single value here
-        values: list[Any] = [value]
-        if isinstance(value, Sequence) and not isinstance(value, str | bytes):
-            values = list(value)
-        raw: list[Any] = [target.to_raw(v) for v in values]
         if isinstance(target, Bit):
-            return await self.write_multiple_coils(target.address, raw, uid=uid)
-        if isinstance(target, Register):
-            target.quantity(len(values))  # Raises if the values do not fill registers
-        data = encode_values(target, raw, self.byteorder, self.wordorder)
+            bits = to_raw_values(target, value)
+            return await self.write_multiple_coils(target.address, bits, uid=uid)
+        data = encode_values(target, value, self.byteorder, self.wordorder)
         return await self.write_multiple_registers(target.address, data, uid=uid)
 
     async def _write_specification(

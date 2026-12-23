@@ -190,7 +190,7 @@ async def test_addressing():
         AIOModbusSpecificationServer(make_device(), addressing="one-based")
 
 
-async def test_invalid_values(server, capsys):
+async def test_invalid_values(server, caplog):
     async with connect(server) as client:
         server.values.phases[0].voltage = 1e6
         with pytest.raises(ServerDeviceFailureException):
@@ -201,7 +201,7 @@ async def test_invalid_values(server, capsys):
         server.values.phases.pop()
         with pytest.raises(ServerDeviceFailureException):
             await client.read_holding_registers(6)
-    assert "phases should have 2 items" in capsys.readouterr().err
+    assert "phases should have 2 items" in caplog.text
 
     device = make_device()
     device.high = 256

@@ -26,49 +26,49 @@ All requests have the methods of `ModbusRequest`.
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.ReadDiscreteInputs
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.ReadHoldingRegisters
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.ReadInputRegisters
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteSingleCoil
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteSingleRegister
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteMultipleCoils
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteMultipleRegisters
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ## Responses
 
@@ -82,49 +82,49 @@ All responses have the methods of `ModbusResponse`.
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.ReadDiscreteInputsResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.ReadHoldingRegistersResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.ReadInputRegistersResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteSingleCoilResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteSingleRegisterResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteMultipleCoilsResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteMultipleRegistersResponse
     options:
       heading_level: 3
       inherited_members: true
-      filters: ["!^_", "!^(parse_request|fc|dummy_response|decode_request|decode_response)$"]
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ## Header
 

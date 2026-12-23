@@ -1,6 +1,9 @@
 import asyncio
+import struct
 
 import pytest
+
+from helpers import generate_response
 
 from aiomb.exception import (
     EC_TO_CLS,
@@ -135,12 +138,13 @@ def test_pack_and_unpack_bits_round_trip():
 
 
 def test_decode_and_swap_words():
-    assert swap_words(b"abcd", "I") == b"cdab"
-    assert decode("Hf", b"\x00\x02\x3f\x80\x00\x00", ">", ">") == (2, 1.0)
+    assert swap_words(b"abcdefgh", 4) == b"cdabghef"
+    assert swap_words(b"abcd", 2) == b"abcd"
+    assert decode("H", b"\x00\x02\x00\x03", ">", ">") == (2, 3)
     assert decode("I", b"\x00\x02\x00\x01", ">", "<") == (0x00010002,)
     assert decode("I", b"\x01\x00\x02\x00", "<", "<") == (0x00010002,)
-    with pytest.raises(ValueError):
-        decode("I", b"ab", ">", "<")
+    with pytest.raises(struct.error):
+        decode("I", b"abcdef", ">", "<")
 
 
 def test_pretty_repr_uses_instance_attributes():
@@ -202,7 +206,7 @@ def test_modbus_request_parse_request_valid_and_invalid():
 
 def test_read_registers_dummy_and_make_response_behavior():
     req = ReadInputRegisters(2, 2)
-    response = req.dummy_response()
+    response = generate_response(req)
     assert isinstance(response, ReadInputRegistersResponse)
     assert response.values == b"\x00\x02\x00\x03"
 

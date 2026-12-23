@@ -8,7 +8,6 @@ from aiomb.client import AIOModbusClient
 from aiomb.exception import (
     GatewayPathUnavailableException,
     GatewayTargetDeviceFailedToRespondException,
-    ModbusException,
     ServerResponseError,
 )
 from aiomb.functions import ModbusRequest, ModbusResponse
@@ -85,13 +84,12 @@ class AIOModbusProxy(AIOModbusServer):
             return self.target
         if uid not in self.target:
             raise GatewayPathUnavailableException(
-                request.FUNCTION_CODE, f"No target for unit ID {uid}"
+                message=f"No target for unit ID {uid}"
             )
         return self.target[uid]
 
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         """Pass on a request. Override this method to inspect or change responses."""
-        fc = request.FUNCTION_CODE
         try:
             target = await self.route(request, uid)
             client, uid = target if isinstance(target, tuple) else (target, uid)
@@ -100,17 +98,14 @@ class AIOModbusProxy(AIOModbusServer):
                 limit = self._limits[client] = asyncio.Semaphore(self.max_concurrent)
             async with limit:
                 return await client.request(request, uid=uid)
-        except ModbusException as e:
-            e.function_code = fc | 0x80  # Not always known to `route`
-            raise
         except (TimeoutError, asyncio.IncompleteReadError, ServerResponseError) as e:
             logger.warning(
                 f"No valid response from target: {str(e) or type(e).__name__}"
             )
-            raise GatewayTargetDeviceFailedToRespondException(fc) from e
+            raise GatewayTargetDeviceFailedToRespondException() from e
         except OSError as e:
             logger.warning(f"Could not reach target: {str(e) or type(e).__name__}")
-            raise GatewayPathUnavailableException(fc) from e
+            raise GatewayPathUnavailableException() from e
 
     async def close(self) -> None:
         """Disconnect all clients, stop listening and disconnect from the targets."""

@@ -1,7 +1,6 @@
 """Memory for registers and bits, that a server can share with its clients."""
 
 import copy
-import struct
 from collections.abc import Iterable, Sequence
 from typing import Any, Self, overload
 
@@ -9,13 +8,16 @@ from aiomb.register import (
     Bit,
     BitTable,
     Data,
+    Location,
     Register,
     RegisterTable,
-    check_orders,
+    Table,
     decode_values,
     encode_values,
+    get_quantity,
+    to_raw_values,
 )
-from aiomb.util import Order, decode, encode
+from aiomb.util import Order, check_orders, count_registers, decode, encode
 
 type Ranges = range | Iterable[range]
 
@@ -23,13 +25,14 @@ type Ranges = range | Iterable[range]
 SIZE = 0x10000
 
 
-class _Memory:
+class _Memory[T: Table]:
     """
     Base class of `RegisterMemory` and `BitMemory`. All addresses exist, `ranges` only
     limits which ones clients can use.
     """
 
-    def __init__(self, ranges: Ranges | None, offset: int) -> None:
+    def __init__(self, table: T, ranges: Ranges | None, offset: int) -> None:
+        self.table: T = table
         self._offset = offset  # The first address
         if ranges is None:
             ranges = range(offset, offset + SIZE)
@@ -48,6 +51,10 @@ class _Memory:
         """The addresses that clients can use."""
         return self._ranges
 
+    def _check_table(self, target: Location) -> None:
+        if target.table != self.table:
+            raise ValueError(f"{target} is not in the {self.table} table")
+
     def _get_span(self, address: int, quantity: int) -> slice:
         """The zero-based addresses, raises an `IndexError` if they do not exist."""
         start = address - self._offset
@@ -63,7 +70,7 @@ class _Memory:
         return 0 not in self._open[start : start + quantity]
 
 
-class BitMemory(_Memory):
+class BitMemory(_Memory[BitTable]):
     """
     The values of all coils or discrete inputs. Use it like a list of booleans, with the
     address as the index: `memory[3] = True` or `memory[0:8]`. Its length is fixed.
@@ -76,8 +83,7 @@ class BitMemory(_Memory):
         table: BitTable = "coil",
         offset: int = 0,
     ) -> None:
-        super().__init__(ranges, offset)
-        self.table: BitTable = table
+        super().__init__(table, ranges, offset)
         self._bits = [False] * SIZE
 
     def _get_slice(self, key: slice) -> slice:
@@ -120,13 +126,8 @@ class BitMemory(_Memory):
     def write(self, target: Bit, value: bool | Sequence[bool]) -> None:
         """Write one or more values, starting at a `Coil` or `DiscreteInput`."""
         self._check_table(target)
-        values = list(value) if isinstance(value, Sequence) else [value]
-        raw = [target.to_raw(v) for v in values]
+        raw = to_raw_values(target, value)
         self[target.address : target.address + len(raw)] = raw
-
-    def _check_table(self, target: Bit) -> None:
-        if target.table != self.table:
-            raise ValueError(f"{target} is not in the {self.table} table")
 
     def _load(self, start: int, quantity: int) -> list[bool]:
         """The values of zero-based addresses, as they are sent."""
@@ -141,7 +142,7 @@ class BitMemory(_Memory):
         return new
 
 
-class RegisterMemory(_Memory):
+class RegisterMemory(_Memory[RegisterTable]):
     """
     The values of all holding or input registers. Its methods are those of the client,
     without waiting for anything. Use `memory[3]` for a single unsigned register, and
@@ -157,9 +158,8 @@ class RegisterMemory(_Memory):
         byteorder: Order = ">",
         wordorder: Order = ">",
     ) -> None:
-        super().__init__(ranges, offset)
+        super().__init__(table, ranges, offset)
         check_orders(byteorder, wordorder)
-        self.table: RegisterTable = table
         self.byteorder: Order = byteorder
         self.wordorder: Order = wordorder
         self._data = memoryview(bytearray(2 * SIZE))
@@ -199,13 +199,8 @@ class RegisterMemory(_Memory):
     def read_block[T](self, target: Register[T] | Data[T], count: int) -> tuple[T, ...]:
         """Read `count` consecutive values, starting at the address of `target`."""
         self._check_table(target)
-        if isinstance(target, Register):
-            quantity = target.quantity(count)
-        else:
-            quantity = target.quantity * count
-        data = self.read_bytes(target.address, quantity)
-        raw = decode_values(target, data, self.byteorder, self.wordorder)
-        return tuple(target.from_raw(value) for value in raw)
+        data = self.read_bytes(target.address, get_quantity(target, count))
+        return decode_values(target, data, self.byteorder, self.wordorder)
 
     def write[T](self, target: Register[T] | Data[T], value: T | Sequence[T]) -> None:
         """
@@ -213,19 +208,8 @@ class RegisterMemory(_Memory):
         `Bytes`. Raises a `ValueError` if a value is not within its limits.
         """
         self._check_table(target)
-        # Text and bytes are sequences as well, but a single value here
-        values: list[Any] = [value]
-        if isinstance(value, Sequence) and not isinstance(value, str | bytes):
-            values = list(value)
-        raw = [target.to_raw(v) for v in values]
-        if isinstance(target, Register):
-            target.quantity(len(raw))  # Raises if the values do not fill registers
-        data = encode_values(target, raw, self.byteorder, self.wordorder)
+        data = encode_values(target, value, self.byteorder, self.wordorder)
         self.write_bytes(target.address, data)
-
-    def _check_table(self, target: Register[Any] | Data[Any]) -> None:
-        if target.table != self.table:
-            raise ValueError(f"{target} is not in the {self.table} table")
 
     def _load(self, start: int, quantity: int) -> bytes:
         """The bytes of zero-based addresses."""
@@ -243,21 +227,14 @@ class RegisterMemory(_Memory):
         """Read `count` values of a struct format character."""
         if count < 1:
             raise ValueError("Count should be at least 1")
-        quantity, remainder = divmod(count * struct.calcsize(f">{dtype}"), 2)
-        if remainder != 0:
-            raise ValueError(
-                "8-bit values must be read in even numbers, as each register holds two"
-            )
-        data = self.read_bytes(address, quantity)
-        return decode(dtype * count, data, self.byteorder, self.wordorder)
+        data = self.read_bytes(address, count_registers(dtype, count))
+        return decode(dtype, data, self.byteorder, self.wordorder)
 
     def _write(self, address: int, dtype: str, data: Any) -> None:
         """Write one or more values of a struct format character."""
         values = data if isinstance(data, Sequence) else [data]
-        self.write_bytes(
-            address,
-            encode(dtype * len(values), values, self.byteorder, self.wordorder),
-        )
+        encoded = encode(dtype, values, self.byteorder, self.wordorder)
+        self.write_bytes(address, encoded)
 
     def read_i8s(self, address: int, count: int) -> tuple[int, ...]:
         """Read `count` signed 8-bit integers, `count` should be even."""

@@ -1,8 +1,21 @@
-"""A server that remembers which addresses were written, to check that in tests."""
+"""Shared by several tests."""
 
 import struct
 
 from aiomb import AIOModbusServer
+from aiomb.functions import ReadBits, ReadRegisters, WriteRequest
+
+
+def generate_response(request):
+    """A valid response, reads return the address of each value."""
+    match request:
+        case ReadBits():
+            return request.make_response([bool(i % 2) for i in request.range()])
+        case ReadRegisters(quantity=quantity):
+            return request.make_response(struct.pack(f">{quantity}H", *request.range()))
+        case WriteRequest():
+            return request.expected_response()
+    raise NotImplementedError
 
 
 class DictServer(AIOModbusServer):

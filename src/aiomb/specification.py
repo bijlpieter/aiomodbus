@@ -18,22 +18,22 @@ from typing import (
     get_type_hints,
 )
 
+from aiomb.functions import WriteMultipleCoils, WriteMultipleRegisters
 from aiomb.register import (
     Bit,
     Data,
     Location,
     Register,
     Table,
-    check_orders,
-    decode_values,
-    encode_values,
+    decode_raw,
+    encode_raw,
 )
-from aiomb.util import Order
+from aiomb.util import Order, check_orders
 
 # The most registers and bits that fit in a write request. Reads allow slightly more
 # (125 and 2000), but using one limit groups values the same way for both.
-MAX_REGISTERS = 123
-MAX_BITS = 1968
+MAX_REGISTERS = WriteMultipleRegisters.MAX_QUANTITY
+MAX_BITS = WriteMultipleCoils.MAX_QUANTITY
 
 
 @dataclass(frozen=True, init=False)
@@ -200,7 +200,7 @@ class Block:
         data = b""
         for item, value in zip(self.fields, raw, strict=True):
             assert not isinstance(item.location, Bit)
-            data += encode_values(item.location, [value], byteorder, wordorder)
+            data += encode_raw(item.location, [value], byteorder, wordorder)
         return data
 
     def decode(self, data: bytes, byteorder: Order, wordorder: Order) -> list[Any]:
@@ -210,7 +210,7 @@ class Block:
         for item in self.fields:
             assert not isinstance(item.location, Bit)
             part = data[item.start - start : item.end - start]
-            raw += decode_values(item.location, part, byteorder, wordorder)
+            raw += decode_raw(item.location, part, byteorder, wordorder)
         return raw
 
     def select_bits(self, values: Sequence[bool]) -> list[bool]:
@@ -394,6 +394,47 @@ def _set_orders(item: Field, byteorder: Order | None, wordorder: Order | None) -
     return replace(item, location=register)
 
 
+def _get_nested_offsets(
+    name: str, specification: type[Specification], base: Base | None, is_list: bool
+) -> list[tuple[int, int]]:
+    """The offsets of the registers and bits of each item, one if it is not a list."""
+    if base is None:
+        if is_list:
+            raise TypeError(
+                f"{name}: a list should be annotated with a Base that has an address"
+                " for each item, or a count"
+            )
+        return [(0, 0)]
+    if not is_list and not base.is_single:
+        raise TypeError(
+            f"{name}: several addresses or a count only apply to lists,"
+            f" use list[{specification.__name__}]"
+        )
+    return base.offsets(specification)
+
+
+def _get_nested_fields(
+    name: str,
+    specification: type[Specification],
+    offsets: list[tuple[int, int]],
+    is_list: bool,
+) -> list[Field]:
+    """The fields of a nested specification, with their dotted names and addresses."""
+    result: list[Field] = []
+    for index, (register_offset, bit_offset) in enumerate(offsets):
+        prefix = f"{name}.{index}" if is_list else name
+        for inner in specification.__layout__:
+            offset = bit_offset if inner.is_bit else register_offset
+            result.append(
+                Field(
+                    f"{prefix}.{inner.name}",
+                    _move(inner.location, offset),
+                    start=inner.start + offset * inner.location.UNIT,
+                )
+            )
+    return result
+
+
 def _build_layout(
     cls: type[Any],
 ) -> tuple[list[Field], dict[str, Nested]]:
@@ -434,36 +475,16 @@ def _build_layout(
                     f"{name}: a nested specification should be annotated with a Base"
                     f" instead of a {type(location).__name__}"
                 )
-            if base is None and is_list:
-                raise TypeError(
-                    f"{name}: a list should be annotated with a Base that has an"
-                    " address for each item, or a count"
-                )
-            if base is None and has_base:
+            if base is None and not is_list and has_base:
                 # It could be mistaken to follow the previous one in memory
                 raise TypeError(
                     f"{name}: should be annotated with a Base, like the nested"
                     " specification before it"
                 )
             has_base = base is not None
-            if base and not is_list and not base.is_single:
-                raise TypeError(
-                    f"{name}: several addresses or a count only apply to lists,"
-                    f" use list[{inner_type.__name__}]"
-                )
-            offsets = [(0, 0)] if base is None else base.offsets(inner_type)
+            offsets = _get_nested_offsets(name, inner_type, base, is_list)
             nested[item.name] = Nested(inner_type, len(offsets) if is_list else None)
-            for index, (register_offset, bit_offset) in enumerate(offsets):
-                prefix = f"{item.name}.{index}" if is_list else item.name
-                for inner in inner_type.__layout__:
-                    offset = bit_offset if inner.is_bit else register_offset
-                    layout.append(
-                        Field(
-                            f"{prefix}.{inner.name}",
-                            _move(inner.location, offset),
-                            start=inner.start + offset * inner.location.UNIT,
-                        )
-                    )
+            layout += _get_nested_fields(item.name, inner_type, offsets, is_list)
             current, position = None, 0
             continue
 

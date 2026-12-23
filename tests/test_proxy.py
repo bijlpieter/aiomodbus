@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from dict_server import DictServer
+from helpers import DictServer
 
 from aiomb import AIOModbusClient, AIOModbusProxy, AIOModbusServer
 from aiomb.exception import (

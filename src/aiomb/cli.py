@@ -29,8 +29,17 @@ from aiomb.functions import (
     WriteSingleRegister,
 )
 from aiomb.proxy import AIOModbusProxy
-from aiomb.register import Bytes, Coil, DiscreteInput, Location, Register, String
+from aiomb.register import (
+    Bytes,
+    Coil,
+    DiscreteInput,
+    Location,
+    Register,
+    String,
+    encode_raw,
+)
 from aiomb.server import AIOModbusDummy, AIOModbusServer
+from aiomb.util import Order
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +49,7 @@ COMPLEX = ["c64", "c128"]
 NUMBERS = INTEGERS + FLOATS + COMPLEX
 SINGLE = ["u16", "i16", "f16"]  # Can be written with function code 6
 BOOLS = {"1": True, "true": True, "on": True, "0": False, "false": False, "off": False}
-
+ORDERS: dict[str, Order] = {"big": ">", "little": "<"}
 
 ACTIONS = {
     1: "read coil",
@@ -220,7 +229,7 @@ def make_location(args: argparse.Namespace, quantity: int = 1) -> Location:
             address=args.address,
             quantity=quantity,
             table=args.table,
-            byteorder="<" if args.byteorder == "little" else ">",
+            byteorder=ORDERS[args.byteorder],
         )
     dtype = "u16" if args.type == "bits" else args.type
     return Register(address=args.address, dtype=dtype, gain=args.gain, table=args.table)
@@ -257,8 +266,8 @@ def make_client(args: argparse.Namespace) -> AIOModbusClient:
         host,
         port,
         uid=args.uid,
-        byteorder="<" if args.byteorder == "little" else ">",
-        wordorder="<" if args.wordorder == "little" else ">",
+        byteorder=ORDERS[args.byteorder],
+        wordorder=ORDERS[args.wordorder],
         addressing=args.addressing,
         timeout=args.timeout,
     )
@@ -319,7 +328,10 @@ async def write_single(
         for address, value in enumerate(raw, start=location.address):
             await client.write_single_coil(address, value)
     elif isinstance(location, Register):
-        data = [client._pack(location.fmt, [value]) for value in raw]
+        data = [
+            encode_raw(location, [value], client.byteorder, client.wordorder)
+            for value in raw
+        ]
         for address, value in enumerate(data, start=location.address):
             await client.write_single_register(address, value)
 
@@ -393,7 +405,7 @@ def add_client_arguments(parser: argparse.ArgumentParser, tables: list[str]) -> 
     parser.add_argument("--uid", type=parse_int, default=1, help="unit ID, default: 1")
     for name in ("byteorder", "wordorder"):
         parser.add_argument(
-            f"--{name}", choices=["big", "little"], default="big", help="default: big"
+            f"--{name}", choices=[*ORDERS], default="big", help="default: big"
         )
     parser.add_argument(
         "--addressing",

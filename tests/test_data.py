@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 import pytest
 
-from dict_server import DictServer
+from helpers import DictServer
 
 from aiomb import (
     AIOModbusClient,

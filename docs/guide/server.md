@@ -308,10 +308,10 @@ if __name__ == "__main__":
 ```
 
 Pass the same `byteorder`, `wordorder` and `addressing` as the client uses. Orders that are set in the
-specification itself apply to both. The other
-arguments are the timeouts of `AIOModbusServer`. It does not use the methods for each function code. Overriding `on_write` is optional. It receives the
-new values by name, such as `"phases.0.voltage"`, before they are stored. Raise a
-[Modbus exception](errors.md) to refuse them all.
+specification itself apply to both. The other arguments are the timeouts of `AIOModbusServer`.
+
+Overriding `on_write` is optional. It receives the new values by name, such as `"phases.0.voltage"`, before they
+are stored. Raise a [Modbus exception](errors.md) to refuse them all.
 
 | A client...                                      | Result                                     |
 | ------------------------------------------------ | ------------------------------------------ |
