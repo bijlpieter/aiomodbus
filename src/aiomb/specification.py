@@ -550,6 +550,20 @@ class Specification:
         if errors:
             raise ValueError(f"Invalid {type(self).__name__}: {'; '.join(errors)}")
 
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> Any:
+        """
+        Lets Pydantic call `validate`, in addition to what it checks for any dataclass.
+        Only Pydantic calls this, so it does not need to be installed otherwise.
+        """
+        from pydantic_core import core_schema
+
+        def validate(value: Specification) -> Specification:
+            value.validate()
+            return value
+
+        return core_schema.no_info_after_validator_function(validate, handler(source))
+
     def _check_lengths(self) -> None:
         """Check that lists still have the right length, as they can be modified."""
         for name, nested in self.__nested__.items():
