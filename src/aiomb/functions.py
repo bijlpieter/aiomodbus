@@ -284,7 +284,7 @@ class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R])
 
     def __init__(self, address: int, quantity: int) -> None:
         if not (1 <= quantity <= self.MAX_QUANTITY):
-            raise IllegalFunctionException(
+            raise IllegalDataValueException(
                 self.FUNCTION_CODE, f"not (1 <= quantity <= {self.MAX_QUANTITY})"
             )
         if not (0 <= address <= 0xFFFF):
@@ -306,7 +306,7 @@ class ReadRequest[R: ReadBitsResponse | ReadRegistersResponse](ModbusRequest[R])
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise IllegalFunctionException(
+            raise IllegalDataValueException(
                 cls.FUNCTION_CODE,
                 "Client sent invalid request data, length should be 4",
             )
@@ -437,7 +437,7 @@ class WriteSingleCoil(WriteRequest[WriteSingleCoilResponse]):
 
     def __init__(self, address: int, value: bool) -> None:
         if not (0 <= address <= 0xFFFF):
-            raise IllegalFunctionException(
+            raise IllegalDataAddressException(
                 self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
         self.address = address
@@ -451,7 +451,7 @@ class WriteSingleCoil(WriteRequest[WriteSingleCoilResponse]):
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise IllegalFunctionException(cls.FUNCTION_CODE, "Not exactly 4 bytes")
+            raise IllegalDataValueException(cls.FUNCTION_CODE, "Not exactly 4 bytes")
         address, value = struct.unpack(">HH", data)
         if value not in (0x0000, cls.SET_COIL_VALUE):
             raise IllegalDataValueException(cls.FUNCTION_CODE, "Invalid coil value")
@@ -470,7 +470,7 @@ class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
 
     def __init__(self, address: int, value: bytes) -> None:
         if not (0 <= address <= 0xFFFF):
-            raise IllegalFunctionException(
+            raise IllegalDataAddressException(
                 self.FUNCTION_CODE, "not (0 <= address <= 0xFFFF)"
             )
         if len(value) != 2:
@@ -488,7 +488,7 @@ class WriteSingleRegister(WriteRequest[WriteSingleRegisterResponse]):
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) != 4:
-            raise IllegalFunctionException(cls.FUNCTION_CODE)
+            raise IllegalDataValueException(cls.FUNCTION_CODE, "Not exactly 4 bytes")
         address, value = struct.unpack(">H2s", data)
         return cls(address, value)
 
@@ -505,7 +505,7 @@ class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
     def __init__(self, address: int, values: list[bool]) -> None:
         quantity = len(values)
         if not (1 <= quantity <= 0x07B0):
-            raise IllegalFunctionException(
+            raise IllegalDataValueException(
                 self.FUNCTION_CODE, "not (1 <= quantity <= 0x07B0)"
             )
         if not (0 <= address <= 0xFFFF):
@@ -534,7 +534,7 @@ class WriteMultipleCoils(WriteRequest[WriteMultipleCoilsResponse]):
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) < 5:
-            raise IllegalFunctionException(cls.FUNCTION_CODE, "Not at least 5 bytes")
+            raise IllegalDataValueException(cls.FUNCTION_CODE, "Not at least 5 bytes")
         address, quantity, byte_count = struct.unpack(">HHB", data[:5])
         if byte_count != (quantity + 7) // 8:
             raise IllegalDataValueException(
@@ -574,7 +574,7 @@ class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
     def __init__(self, address: int, values: bytes) -> None:
         quantity, remainder = divmod(len(values), 2)
         if not (1 <= quantity <= 0x007B):
-            raise IllegalFunctionException(
+            raise IllegalDataValueException(
                 self.FUNCTION_CODE, "not (1 <= quantity <= 0x007B)"
             )
         if not (0 <= address <= 0xFFFF):
@@ -606,7 +606,7 @@ class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
     @classmethod
     def decode_request(cls, data: bytes) -> Self:
         if len(data) < 5:
-            raise IllegalFunctionException(cls.FUNCTION_CODE, "Not at least 5 bytes")
+            raise IllegalDataValueException(cls.FUNCTION_CODE, "Not at least 5 bytes")
         address, quantity, byte_count = struct.unpack(">HHB", data[:5])
         if byte_count != quantity * 2:
             raise IllegalDataValueException(

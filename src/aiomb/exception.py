@@ -71,7 +71,7 @@ class ModbusException(AIOMBResponseException):
 
 
 class IllegalFunctionException(ModbusException):
-    """The function code or the structure of the request is not supported."""
+    """The server does not support the function code."""
 
     EXCEPTION_CODE = 1
 
@@ -83,7 +83,7 @@ class IllegalDataAddressException(ModbusException):
 
 
 class IllegalDataValueException(ModbusException):
-    """The request contains a value that is not allowed."""
+    """The request contains a value or quantity that is not allowed."""
 
     EXCEPTION_CODE = 3
 

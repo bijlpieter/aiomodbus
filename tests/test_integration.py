@@ -194,7 +194,10 @@ async def test_close_fails_requests_in_progress():
     [
         ("2b", "ab01"),  # Unsupported function code
         ("", "8001"),  # Empty request
-        ("030000ffff", "8301"),  # Quantity too large
+        ("030000ffff", "8303"),  # Quantity too large
+        ("0300000000", "8303"),  # Quantity too small
+        ("030000", "8303"),  # Too short
+        ("03ffff0002", "8302"),  # Past the last address
         ("0500001234", "8503"),  # Invalid coil value
     ],
 )
