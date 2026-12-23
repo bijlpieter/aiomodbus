@@ -46,10 +46,11 @@ asyncio.run(main())
 
 ## Where to go next
 
-- The **[overview](levels.md)** compares the ways to read and write values, from raw
-  requests to a class that describes your device. Start here to choose the one that fits.
+- The **[overview](levels.md)** compares the ways to read and write values, from simple data types to a
+  class that describes your device. Start here to choose the one that fits.
 - The guides cover each part in detail: the [client](guide/client.md),
   [registers](guide/registers.md), [specifications](guide/specifications.md),
   [Pydantic](guide/pydantic.md), [servers](guide/server.md), the [proxy](guide/proxy.md),
   [errors](guide/errors.md) and the [command line](guide/cli.md).
+- For full control over what is sent, use the [requests and responses](guide/requests.md) of the protocol.
 - The [API reference](reference/client.md) lists every class and method.

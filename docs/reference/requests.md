@@ -1,6 +1,7 @@
 # Requests and responses
 
-Each function code has a request and a response class in `aiomb.functions`. See [level 1](../levels.md#level-1-requests-and-responses) for how to use them.
+Each function code has a request and a response class in `aiomb.functions`. See the
+[guide](../guide/requests.md) for how to use them.
 
 | Code | Request                  | Response                         |
 | ---- | ------------------------ | -------------------------------- |

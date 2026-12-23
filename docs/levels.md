@@ -1,8 +1,8 @@
 # Overview
 
-With `aiomb`, you can read and write values at four levels, from the exact bytes of the protocol up to a
-class that describes a whole device. This page shows them side by side, and then explains for each one what
-it checks and when to use it.
+With `aiomb`, you can read and write values in three ways, from simple data types up to a class that
+describes a whole device. This page shows them side by side, and then explains for each one what it checks
+and when to use it.
 
 ## Ways to read and write
 
@@ -18,38 +18,7 @@ The examples on this page use a boiler with these values:
 They assume that they run in an `async` function with a connected `client`. A comment such as `#> 21.5` shows
 what a line prints, and `# raises ValueError` marks a line that fails.
 
-### 1. Requests and responses
-
-You choose the request, and convert the bytes yourself:
-
-```py
-import struct
-
-from aiomb.functions import (
-    ReadCoils,
-    ReadHoldingRegisters,
-    WriteMultipleRegisters,
-    WriteSingleCoil,
-)
-
-# Write the setpoint, 21.5 degrees is stored as 215
-await client.request(WriteMultipleRegisters(address=0, values=struct.pack(">H", 215)))
-
-# Read it again
-response = await client.request(ReadHoldingRegisters(address=0, quantity=1))
-print(struct.unpack(">H", response.values)[0] / 10)  #> 21.5
-
-# Read the setpoint and the energy with one request
-response = await client.request(ReadHoldingRegisters(address=0, quantity=3))
-print(struct.unpack(">Hf", response.values))  #> (215, 0.0)
-
-# Turn on the pump, and check it
-await client.request(WriteSingleCoil(address=0, value=True))
-response = await client.request(ReadCoils(address=0, quantity=1))
-print(response.values)  #> [True]
-```
-
-### 2. Simple data types
+### 1. Simple data types
 
 There is a method for each data type, so you only scale the values:
 
@@ -78,7 +47,7 @@ print((await client.read_coils(address=0)).values)  #> [True]
 print(await client.read_u16(address=7, table="input"))  #> 7
 ```
 
-### 3. Registers
+### 2. Registers
 
 Describe each value once. After that, you only use its name:
 
@@ -108,7 +77,7 @@ await client.write(ROOMS, [19.5, 20, 21])
 print(await client.read_block(ROOMS, count=3))  #> (19.5, 20.0, 21.0)
 ```
 
-### 4. Specifications
+### 3. Specifications
 
 Describe the whole device once, and read all its values together:
 
@@ -144,16 +113,18 @@ print(await client.read(Boiler.registers()["setpoint"]))  #> 19.5
 
 ### Which one to use
 
-| Level | You work with | It adds checks on | Use it for |
-| ----- | ------------- | ----------------- | ---------- |
-| [1. Requests and responses](#level-1-requests-and-responses) | `ReadHoldingRegisters(...)` and bytes | The protocol | Servers, gateways, protocol tests |
-| [2. Simple data types](#level-2-simple-data-types) | `client.read_u16(...)` | The size and range of data types | Scripts, exploring a device |
-| [3. Registers](#level-3-registers) | `client.read(SETPOINT)` | The meaning of a value | A few values, chosen at runtime |
-| [4. Specifications](#level-4-specifications) | `client.read(Boiler)` | The description as a whole | Applications that use many values |
+| Method | You work with | It adds checks on | Use it for |
+| ------ | ------------- | ----------------- | ---------- |
+| [1. Simple data types](#simple-data-types-in-detail) | `client.read_u16(...)` | The protocol and data types | Scripts, exploring a device |
+| [2. Registers](#registers-in-detail) | `client.read(SETPOINT)` | The meaning of a value | A few values, chosen at runtime |
+| [3. Specifications](#specifications-in-detail) | `client.read(Boiler)` | The description as a whole | Applications that use many values |
 
-Each level is built on the one before it, so **the checks add up**: a specification also has
-all the checks of levels 1 to 3. You can mix them freely on the same client. If you are not sure, start with a
+Each one is built on the one before it, so **the checks add up**: a specification also has all the checks of
+registers and simple data types. You can mix them freely on the same client. If you are not sure, start with a
 specification for an application, and with simple data types for anything else.
+
+If you need full control over what is sent, you can also create the
+[requests and responses](guide/requests.md) of the protocol yourself.
 
 ### What do you want to read?
 
@@ -170,88 +141,9 @@ specification for an application, and with simple data types for anything else.
 
 To read a value without writing any code, use the [command line](guide/cli.md).
 
-## Level 1: requests and responses
+## Simple data types in detail
 
-Each function code has a request class and a response class in
-[`aiomb.functions`](reference/requests.md). They convert between Python objects and the bytes
-of the protocol, and do not need a connection:
-
-```py
-import struct
-
-from aiomb.functions import ReadHoldingRegisters, WriteMultipleRegisters
-
-request = ReadHoldingRegisters(address=1, quantity=2)
-print(request.to_bytes().hex(" "))  #> 03 00 01 00 02
-
-response = request.decode_response(bytes.fromhex("03 04 41 ac 00 00"))
-print(response.values.hex(" "))  #> 41 ac 00 00
-print(struct.unpack(">f", response.values))  #> (21.5,)
-```
-
-To send a request, pass it to `client.request`. The client adds the header, waits for the
-response that belongs to it, and decodes it:
-
-```py
-# 21.5 degrees is stored as 215
-await client.request(WriteMultipleRegisters(address=0, values=struct.pack(">H", 215)))
-
-response = await client.request(ReadHoldingRegisters(address=0, quantity=1))
-print(struct.unpack(">H", response.values))  #> (215,)
-```
-
-You do everything else yourself. The address is sent as it is, so the `addressing` of the
-client does not apply, and neither do its `byteorder` and `wordorder`.
-
-### What it checks
-
-**When you create a request**, that the protocol allows it. An invalid one is never sent:
-
-```py
-ReadHoldingRegisters(address=0, quantity=126)  # raises IllegalDataValueException
-ReadHoldingRegisters(address=0xFFFF, quantity=2)  # raises IllegalDataAddressException
-WriteMultipleRegisters(address=0, values=b"abc")  # raises IllegalDataValueException
-```
-
-- The quantity is within the limits of the function code.
-- All addresses are between 0 and 65535, including the last one.
-- Registers consist of 2 bytes each.
-
-**When a response is decoded**, that it answers the request:
-
-```py
-request = ReadHoldingRegisters(address=1, quantity=2)
-
-# The device returned an error
-request.decode_response(bytes.fromhex("83 02"))  # raises IllegalDataAddressException
-
-# One register, instead of the two that were requested
-request.decode_response(bytes.fromhex("03 02 00 d7"))  # raises ServerResponseError
-```
-
-- Error responses are raised, as the exception that belongs to the [error code](guide/errors.md).
-- The function code, the length and the number of values match the request.
-- A write is confirmed with the same address, and the same value or quantity.
-
-**When you use `client.request`**, also that the response has the right transaction ID and unit
-ID, and arrives within the `timeout`.
-
-!!! warning "Not checked"
-
-    What the bytes mean. Packing a value with the wrong type, scale or byte order gives a
-    perfectly valid request.
-
-### When to use it
-
-- You write a [server](guide/server.md): its `handle` method receives these request objects.
-- You build a gateway or proxy that passes requests on without knowing what they mean.
-- You test how a device responds to a specific request, or decode captured traffic.
-- You need a specific function code, or data in a format that the other levels do not support.
-
-## Level 2: simple data types
-
-The client has a method for each function code, and for each data type. These create the
-requests of level 1 for you:
+The client has a method for each data type, and for each function code of the protocol:
 
 ```py
 await client.write_u16s(address=0, data=215)
@@ -265,12 +157,12 @@ Use `read_f32s` to read several floats at once, and `read_str`, `read_bytes` or 
 that is not a number.
 
 The [`byteorder`, `wordorder`](guide/client.md#byte-and-word-order) and
-[`addressing`](guide/client.md#addressing) of the client now apply, so you set those once
-instead of handling them for every value. See [Client](guide/client.md) for all the methods.
+[`addressing`](guide/client.md#addressing) are options of the client, so you set those once instead
+of handling them for every value. See [Client](guide/client.md) for all the methods.
 
-### What it adds
+### What it checks
 
-**When writing**, that each value fits its data type:
+**When writing**, each value should fit its data type:
 
 ```py
 await client.write_u16s(address=0, data=70000)  # raises struct.error
@@ -285,11 +177,21 @@ too many. Each register holds two 8-bit values, so an odd number of those is ref
 await client.read_u8s(address=0, count=3)  # raises ValueError
 ```
 
+**For every request**, the protocol should allow it. An invalid one is never sent:
+
+```py
+await client.read_u16s(address=0, count=126)  # raises IllegalDataValueException
+await client.read_u32(address=0xFFFF)  # raises IllegalDataAddressException
+```
+
+**For every response**, it should belong to the request, have the right length and arrive within the
+`timeout`. If the device returns an error, that is raised as an [exception](guide/errors.md).
+
 !!! warning "Not checked"
 
     - Whether it is the *right* data type. Two registers with a float can also be read as a
       `u32` or two `u16`s, which gives a wrong number instead of an error.
-    - Whether the value makes sense. This level does not know that the setpoint is stored in
+    - Whether the value makes sense. The client does not know that the setpoint is stored in
       tenths of a degree, or that it is at most 80 °C.
 
 ### When to use it
@@ -298,10 +200,10 @@ await client.read_u8s(address=0, count=3)  # raises ValueError
 - You write a short script, or read only a few values that are not scaled.
 - The data is not a fixed list of values, such as text or a block of raw measurements.
 
-Once you find yourself repeating addresses, or writing `/ 10` in several places, move to the
-next level.
+Once you find yourself repeating addresses, or writing `/ 10` in several places, describe your
+values as registers.
 
-## Level 3: registers
+## Registers in detail
 
 A [`Register`](guide/registers.md) describes a single value: where it is, how it is stored, and
 which values are allowed. After that, you only work with the real value:
@@ -353,7 +255,7 @@ await client.write(Register(address=0, table="input"), 1)  # raises ValueError
 you want to know that, instead of getting an error:
 
 ```py
-await client.write_u16s(address=0, data=900)  # level 2 does not know the limits
+await client.write_u16s(address=0, data=900)  # does not know the limits
 print(await client.read(SETPOINT))  #> 90.0
 ```
 
@@ -371,7 +273,7 @@ Type checkers also know which type of value a register has, such as `float | Non
 - The registers are only known at runtime, such as when they come from a configuration file.
 - You write a single setting, for which a class would be too much.
 
-## Level 4: specifications
+## Specifications in detail
 
 A [`Specification`](guide/specifications.md) describes all the values of a device as a class.
 You read and write them together, as normal attributes. To keep it short, this one only has the first two
@@ -458,34 +360,31 @@ except ValueError as exc:
 If you also need JSON, custom rules or conversion of untrusted input, specifications work with
 [Pydantic](guide/pydantic.md).
 
-## Which level catches which mistake
+## Which one catches which mistake
 
-| Mistake                                         | Level 1 | Level 2 | Level 3 | Level 4 |
-| ----------------------------------------------- | ------- | ------- | ------- | ------- |
-| Too many registers, or an impossible address    | Yes     | Yes     | Yes     | Yes     |
-| A response that does not belong to the request  | Yes     | Yes     | Yes     | Yes     |
-| A value that does not fit its data type         | No      | Yes     | Yes     | Yes     |
-| Reading too few registers for a data type       | No      | Cannot happen | Cannot happen | Cannot happen |
-| Writing a value outside the limits of the device | No     | No      | Yes     | Yes     |
-| Writing the special value for "missing" by accident | No  | No      | Yes     | Yes     |
-| A type hint that contradicts the register       | No      | No      | By a type checker | Yes |
-| A wrong address, data type or scale in your code | No     | No      | No      | No      |
+| Mistake | Simple data types | Registers | Specifications |
+| --- | --- | --- | --- |
+| Too many registers, or an impossible address | Yes | Yes | Yes |
+| A response that does not belong to the request | Yes | Yes | Yes |
+| A value that does not fit its data type | Yes | Yes | Yes |
+| Writing a value outside the limits of the device | No | Yes | Yes |
+| Writing the special value for "missing" by accident | No | Yes | Yes |
+| A type hint that contradicts the register | No | By a type checker | Yes |
+| A wrong address, data type or scale in your code | No | No | No |
 
-No level can catch the last one, as only the manual of the device has the answer. Levels 3 and 4
+Nothing can catch the last one, as only the manual of the device has the answer. Registers and specifications
 do help, since you describe each value once. To check a description, read a value that you can
 also see on the display of the device.
 
-## Combining levels
+## Combining them
 
-The levels share one client, so you can use a specification for most of your application, and a
-lower level where it fits better. `registers()` gives you the level 3 registers of a specification,
-for example to read one value more often than the others:
+All methods share one client, so you can use a specification for most of your application, and something
+simpler where it fits better. `registers()` gives you the registers of a specification, for example to read one
+value more often than the others:
 
 ```py
 registers = Boiler.registers()
 print(await client.read(registers["energy"]))  #> 1234.5
 ```
 
-Servers have the same choice. With [`AIOModbusServer`](guide/server.md) you handle the requests of
-level 1 yourself, and `AIOModbusSpecificationServer` serves a specification of level 4, including
-its limits.
+A specification can also be [served](guide/server.md#serving-a-specification), including its limits.

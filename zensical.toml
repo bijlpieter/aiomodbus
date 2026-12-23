@@ -15,6 +15,7 @@ nav = [
     { "Proxy" = "guide/proxy.md" },
     { "Errors" = "guide/errors.md" },
     { "Command line" = "guide/cli.md" },
+    { "Requests and responses" = "guide/requests.md" },
   ] },
   { "API reference" = [
     { "Client" = "reference/client.md" },
