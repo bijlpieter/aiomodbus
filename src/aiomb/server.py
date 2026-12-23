@@ -333,12 +333,21 @@ class AIOModbusServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ):
+        if not self._is_serving:  # It was accepted just before the server closed
+            writer.close()
+            return
         peer = writer.get_extra_info("peername")
         logger.info(f"Client {_format_peer(peer)} connected")
         task = asyncio.create_task(self._handle_client_wrapper(reader, writer))
         # Unknown if the client is already gone, and IPv6 addresses have more items
         self._tasks[task] = peer[:2] if peer else ("", 0)
-        task.add_done_callback(lambda task: self._tasks.pop(task, None))
+
+        def on_done(task: asyncio.Task[None]) -> None:
+            self._tasks.pop(task, None)
+            # The task does not do this if it is cancelled before it has started
+            writer.close()
+
+        task.add_done_callback(on_done)
 
     async def serve(self):
         """Start listening for clients, does not wait until the server stops."""

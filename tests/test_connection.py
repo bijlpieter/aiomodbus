@@ -1,7 +1,9 @@
 """How clients and servers are called, connect and close."""
 
 import asyncio
+import gc
 import inspect
+import socket
 from typing import Any
 
 import pytest
@@ -67,6 +69,23 @@ async def test_no_new_clients_while_closing():
         await closing
         with pytest.raises((OSError, EOFError)):
             await request
+
+
+# If asyncio accepts a client but did not pass it on yet, it warns about this itself
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnraisableExceptionWarning")
+@pytest.mark.parametrize("steps", range(10))
+async def test_client_that_connects_just_before_closing(steps):
+    """Its handler can be cancelled before it has started."""
+    server = AIOModbusServer(port=0)
+    await server.serve()
+    with socket.create_connection((HOST, server.port)):
+        for _ in range(steps):  # Of the event loop, one of them is the wrong moment
+            await asyncio.sleep(0)
+        async with asyncio.timeout(2):
+            await server.close()
+        assert not server.clients
+        await asyncio.sleep(0.05)
+    gc.collect()  # Causes the warnings now, instead of during another test
 
 
 async def test_the_same_error_can_be_raised_for_all_requests():
