@@ -266,8 +266,39 @@ Many devices reject such reads with an `IllegalDataAddressException`, so this is
 default. Writes never span gaps, as that would overwrite the registers in between. For nested
 specifications, only the `max_gap` of the outermost one is used.
 
-## Single fields
+## Listing all fields
 
-`Meter.registers()` returns the `Register`, `String` or `Bytes` of each field by name, for use
-with `client.read` and `client.write`. Nested fields have names like `"phase_1.voltage"`
-or `"phases.0.voltage"`. `Pump.bits()` does the same for coils and discrete inputs.
+`definitions()` returns a flat dictionary with the complete `Register`, `String`, `Bytes`, `Coil` or
+`DiscreteInput` of each field, in the order of the class. The addresses and shared settings are filled in, so you
+can use it to print a register map:
+
+```py
+class Channel(Specification):
+    level: Annotated[float, Register(address=0, dtype="i16", gain=10)]
+    limit: float
+    enabled: Annotated[bool, Coil(address=0)]
+
+
+class Mixer(Specification):
+    channels: Annotated[list[Channel], Base(10, 20)]
+
+
+for name, definition in Mixer.definitions().items():
+    print(definition.table, definition.address, name)
+    #> holding 10 channels.0.level
+    #> holding 11 channels.0.limit
+    #> coil 10 channels.0.enabled
+    #> holding 20 channels.1.level
+    #> holding 21 channels.1.limit
+    #> coil 20 channels.1.enabled
+```
+
+You can also read or write a single field with them:
+
+```py
+limit = Mixer.definitions()["channels.1.limit"]
+await client.write(limit, 7.5)
+```
+
+Use `registers()` or `bits()` for only one kind. All three take a `base` to add to every address. An order is
+`None` if neither the `Register` nor the specification sets it, as that of the client then applies.

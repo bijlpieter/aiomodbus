@@ -112,6 +112,29 @@ def test_registers_and_bits():
     }
 
 
+def test_definitions():
+    class Unit(Specification, wordorder="<"):
+        on: Annotated[bool, Coil(address=1)]
+        speed: Annotated[float, Register(address=2, dtype="f32", gain=10, max=50)]
+        limit: float
+        alarm: Annotated[bool, DiscreteInput(address=3)]
+
+    class Plant(Specification):
+        units: Annotated[list[Unit], Base(0, 100)]
+
+    # In the order of the class, with everything that fields share
+    limit = Register(
+        address=1104, dtype="f32", gain=10, max=50, byteorder=None, wordorder="<"
+    )
+    definitions = Plant.definitions(base=1000)
+    names = ["on", "speed", "limit", "alarm"]
+    assert list(definitions) == [f"units.{i}.{name}" for i in (0, 1) for name in names]
+    assert definitions["units.1.limit"] == limit
+    assert definitions["units.0.on"] == Coil(address=1001)
+    assert definitions["units.1.alarm"] == DiscreteInput(address=1103)
+    assert Plant.registers(1000) | Plant.bits(1000) == definitions
+
+
 async def test_base_argument(dummy):
     async with connect(dummy) as client:
         await client.write(make_pump(), only=WRITABLE, base=100)

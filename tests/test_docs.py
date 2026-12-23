@@ -2,7 +2,8 @@
 Runs the Python examples in the README and documentation, against a server in memory.
 
 These comments at the end of a statement are checked:
-- `#> text`: a call to `print` that prints exactly this.
+- `#> text`: a call to `print` that prints exactly this. If it prints several lines,
+  these are on the lines below the statement.
 - `# raises SomeError`: the statement raises this exception.
 """
 
@@ -49,13 +50,18 @@ def get_free_port() -> int:
 
 
 def get_statements(source: str) -> list[tuple[ast.stmt, str]]:
-    """The statements of an example, with the comment that directly follows each."""
+    """The statements of an example, with the comments that directly follow each."""
     lines = source.encode().splitlines()
     statements = []
     for node in ast.parse(source).body:
         assert node.end_lineno is not None
         rest = lines[node.end_lineno - 1][node.end_col_offset :]
-        statements.append((node, rest.decode().strip()))
+        comments = [rest.decode().strip()]
+        for line in lines[node.end_lineno :]:
+            if not line.strip().startswith(b"#>"):
+                break
+            comments.append(line.decode().strip())
+        statements.append((node, "\n".join(comments)))
     return statements
 
 
@@ -69,7 +75,7 @@ async def run_statement(node: ast.stmt, namespace: dict[str, Any]) -> None:
 
 async def run_example(source: str, namespace: dict[str, Any]) -> None:
     printed: list[str] = []
-    namespace["print"] = lambda value: printed.append(str(value))
+    namespace["print"] = lambda *values: printed.append(" ".join(map(str, values)))
     for node, comment in get_statements(source):
         printed.clear()
         if match := re.match(r"# raises ([\w.]+)", comment):
@@ -79,8 +85,8 @@ async def run_example(source: str, namespace: dict[str, Any]) -> None:
             continue
         await run_statement(node, namespace)
         # The print can be inside of another statement, such as a try
-        if expected := re.search(r"#> (.*)", comment):
-            assert printed == [expected[1]], ast.unparse(node)
+        if expected := re.findall(r"#> (.*)", comment):
+            assert printed == expected, ast.unparse(node)
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)

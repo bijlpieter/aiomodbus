@@ -570,25 +570,33 @@ class Specification:
             cls.__max_gap__ = max_gap
 
     @classmethod
+    def definitions(cls, base: int = 0) -> dict[str, Location]:
+        """
+        The complete definition of each field, such as a `Register` or `Coil`, in the
+        order of the class. They have their own address (to which `base` is added), and
+        all settings that they share with the annotated field before them.
+
+        Fields of nested specifications have dotted names, such as "meter.voltage" or
+        "phases.0.voltage".
+        """
+        return {item.name: _move(item.location, base) for item in cls.__layout__}
+
+    @classmethod
     def registers(cls, base: int = 0) -> dict[str, Register[Any] | Data[Any]]:
-        """
-        The `Register`, `String` or `Bytes` of each field that is stored in registers,
-        with its address (to which `base` is added). Fields of nested specifications
-        have dotted names, such as "meter.voltage" or "phases.0.voltage".
-        """
+        """Only the `definitions` that are a `Register`, `String` or `Bytes`."""
         return {
-            item.name: _move(item.location, base)
-            for item in cls.__layout__
-            if not isinstance(item.location, Bit)
+            name: location
+            for name, location in cls.definitions(base).items()
+            if not isinstance(location, Bit)
         }
 
     @classmethod
     def bits(cls, base: int = 0) -> dict[str, Bit]:
-        """The coil or discrete input of each `bool` field, similar to `registers`."""
+        """Only the `definitions` that are a `Coil` or `DiscreteInput`."""
         return {
-            item.name: _move(item.location, base)
-            for item in cls.__layout__
-            if isinstance(item.location, Bit)
+            name: location
+            for name, location in cls.definitions(base).items()
+            if isinstance(location, Bit)
         }
 
     @classmethod
