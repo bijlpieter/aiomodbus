@@ -1,0 +1,4 @@
+# The tests also run the examples in the documentation
+graft tests
+graft docs
+global-exclude __pycache__ *.py[cod]
