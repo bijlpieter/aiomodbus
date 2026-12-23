@@ -2,47 +2,9 @@
 
 A lightweight, asyncio-native Modbus TCP client and server for Python.
 
-## Describe your device once
+## Read and write values directly
 
-Write down the registers and coils of a device as a class. After that, you only work with names and Python types:
-
-```py
-from enum import Enum
-from typing import Annotated
-
-from aiomb import Coil, Register, Specification
-
-
-class Mode(Enum):
-    OFF = 0
-    HEATING = 1
-    COOLING = 2
-
-
-class HeatPump(Specification):
-    mode: Annotated[Mode, Register(address=0)]
-    setpoint: Annotated[float, Register(address=1, dtype="f32", min=5, max=60)]
-    power: Annotated[float, Register(address=10, dtype="f32")]
-    energy: float  # directly after `power`, with the same settings
-    fan: Annotated[bool, Coil(address=0)]
-
-
-heat_pump = await client.read(HeatPump)
-if heat_pump.mode is Mode.OFF:
-    heat_pump.mode = Mode.HEATING
-    heat_pump.setpoint = 21.5
-    await client.write(heat_pump, only=["mode", "setpoint"])
-```
-
-- Values that are next to each other are read with one request.
-- Invalid values, such as a setpoint of 90, are refused before anything is sent.
-- Your editor and type checker know every field.
-- A part that the device has several times is also [described only once](https://bijlpieter.github.io/aiomodbus/guide/specifications/#repeated-blocks).
-- The same class can also [run as a server](https://bijlpieter.github.io/aiomodbus/guide/server/#serving-a-specification), to simulate the device.
-
-## Or read and write values directly
-
-There is a method for each data type, for scripts and for exploring a device:
+There is a method for each data type:
 
 ```py
 await client.read_f32(address=100)  # a float
@@ -57,6 +19,62 @@ await client.write_single_coil(address=0, value=True)
 ```
 
 The [client guide](https://bijlpieter.github.io/aiomodbus/guide/client/) lists all of them.
+
+## Or describe the whole device
+
+With a specification, you write down the registers and coils of a device once, as a class. After that, you only work
+with names and Python types. It can model nested data, such as the compressor below, and repeated data, such as the
+zones:
+
+```py
+from enum import Enum
+from typing import Annotated
+
+from aiomb import Base, Coil, Register, Specification
+
+
+class Mode(Enum):
+    OFF = 0
+    HEATING = 1
+    COOLING = 2
+
+
+class Compressor(Specification):
+    speed: Annotated[int, Register(address=0, dtype="u16")]
+    power: Annotated[float, Register(address=1, dtype="f32")]
+    energy: float  # directly after `power`, with the same settings
+
+
+class Zone(Specification):
+    temperature: Annotated[float, Register(address=0, dtype="f32")]
+    setpoint: Annotated[float, Register(address=2, dtype="f32", min=5, max=30)]
+
+
+class HeatPump(Specification):
+    mode: Annotated[Mode, Register(address=0)]
+    fan: Annotated[bool, Coil(address=0)]
+    compressor: Annotated[Compressor, Base(100)]
+    # Four zones, at 200, 210, 220 and 230
+    zones: Annotated[list[Zone], Base(200, count=4, stride=10)]
+
+
+heat_pump = await client.read(HeatPump)
+print(heat_pump.compressor.power)
+for zone in heat_pump.zones:
+    print(zone.temperature, zone.setpoint)
+
+heat_pump.mode = Mode.HEATING
+heat_pump.zones[1].setpoint = 21.5
+await client.write(heat_pump, only=["mode", "zones.1.setpoint"])
+```
+
+- Values that are next to each other are read with one request.
+- Invalid values, such as a setpoint of 90, are refused before anything is sent.
+- Your editor and type checker know every field.
+- The same class can also [run as a server](https://bijlpieter.github.io/aiomodbus/guide/server/#serving-a-specification), to simulate the device.
+
+The [specification guide](https://bijlpieter.github.io/aiomodbus/guide/specifications/) explains all options, including
+[nested and repeated data](https://bijlpieter.github.io/aiomodbus/guide/specifications/#nesting).
 
 ## Features
 
