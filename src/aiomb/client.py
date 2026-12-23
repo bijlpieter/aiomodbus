@@ -40,11 +40,24 @@ _MISSING: Any = object()
 
 
 class Connection:
-    """A single TCP connection, matches responses to requests by transaction ID."""
+    """
+    A single TCP connection, matches responses to requests by transaction ID. It closes
+    itself if there are no requests for `idle_timeout` seconds.
+    """
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        idle_timeout: float | None = None,
+    ):
         self._reader = reader
         self._writer = writer
+        self._idle_timeout = idle_timeout
+        self._idle_timer: asyncio.TimerHandle | None = None
+        self._active = 0  # Number of requests in progress
+        self._is_retired = False
+        self.received = 0  # Number of responses, including those that came too late
         self._pending: dict[int, asyncio.Future[tuple[MBAPHeader, bytes]]] = {}
 
         # First in, first out: an ID is reused as late as possible, so that a late
@@ -54,6 +67,24 @@ class Connection:
             self._transaction_ids.put_nowait(transaction_id)
 
         self._reader_task = asyncio.create_task(self._read_loop())
+        self._start_idle_timer()
+
+    def _start_idle_timer(self) -> None:
+        if self._idle_timeout is not None and not self.is_closing():
+            loop = asyncio.get_running_loop()
+            self._idle_timer = loop.call_later(self._idle_timeout, self._writer.close)
+
+    def _stop_idle_timer(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def retire(self) -> None:
+        """Close as soon as there are no more requests in progress."""
+        self._is_retired = True
+        if self._active == 0:
+            self._stop_idle_timer()
+            self._writer.close()
 
     def is_closing(self) -> bool:
         return self._writer.is_closing()
@@ -63,6 +94,19 @@ class Connection:
         Send a request PDU and wait for its response. Other requests can be in progress
         at the same time. If this is cancelled, a late response is ignored.
         """
+        self._active += 1
+        self._stop_idle_timer()
+        try:
+            return await self._request(uid, pdu)
+        finally:
+            self._active -= 1
+            if self._active == 0:
+                if self._is_retired:
+                    self._writer.close()
+                else:
+                    self._start_idle_timer()
+
+    async def _request(self, uid: int, pdu: bytes) -> tuple[MBAPHeader, bytes]:
         transaction_id = await self._transaction_ids.get()
         try:
             if self.is_closing():
@@ -94,12 +138,14 @@ class Connection:
                     await self._reader.readexactly(MBAPHeader.MBAP_HEADER_SIZE)
                 )
                 pdu = await self._reader.readexactly(header.length - 1)
+                self.received += 1
                 future = self._pending.get(header.transaction_id)
                 if future is not None and not future.done():
                     future.set_result((header, pdu))
         except Exception as exc:
             error = exc
         finally:
+            self._stop_idle_timer()
             self._writer.close()
             self._fail_pending(error)
 
@@ -111,6 +157,7 @@ class Connection:
 
     async def close(self) -> None:
         """Close the connection, requests in progress fail with a `ConnectionError`."""
+        self._stop_idle_timer()
         self._writer.close()
         self._fail_pending(ConnectionError("Connection is closed"))
         self._reader_task.cancel()
@@ -138,6 +185,8 @@ class AIOModbusClient:
             These are subtracted from every address.
         timeout: Seconds that a request may take, including connecting if needed. Use
             None to wait forever.
+        idle_timeout: Seconds without requests after which the connection is closed. Use
+            None to keep it open.
     """
 
     def __init__(
@@ -149,11 +198,13 @@ class AIOModbusClient:
         wordorder: Literal["<", ">"] = ">",
         addressing: Addressing = "zero-based",
         timeout: float | None = 10.0,
+        idle_timeout: float | None = 300.0,
     ):
         self.host = host
         self.port = port
         self.uid = uid
         self.timeout = timeout
+        self.idle_timeout = idle_timeout
         self.byteorder: Literal["<", ">"] = byteorder
         self.wordorder: Literal["<", ">"] = wordorder
         self.coil_offset, self.di_offset, self.holding_offset, self.input_offset = (
@@ -162,6 +213,8 @@ class AIOModbusClient:
 
         self._connect_lock: asyncio.Lock = asyncio.Lock()
         self._connection: Connection | None = None
+        # Replaced ones, that may still have requests in progress
+        self._retired: set[Connection] = set()
 
     def is_connected(self) -> bool:
         """Whether there is an open connection to the server."""
@@ -180,9 +233,17 @@ class AIOModbusClient:
             TimeoutError: The request took longer than `timeout`.
         """
         uid = self.uid if uid is None else uid
-        async with asyncio.timeout(self.timeout):
-            conn = await self._conn()
-            header, pdu = await conn.request(uid, request.to_bytes())
+        conn: Connection | None = None
+        received = 0
+        try:
+            async with asyncio.timeout(self.timeout):
+                conn = await self._conn()
+                received = conn.received
+                header, pdu = await conn.request(uid, request.to_bytes())
+        except TimeoutError:
+            if conn is not None and conn.received == received:
+                self._retire(conn)
+            raise
 
         if header.unit_id != uid:
             raise ServerResponseError(
@@ -833,8 +894,19 @@ class AIOModbusClient:
         async with self._connect_lock:
             if self._connection is None or self._connection.is_closing():
                 reader, writer = await asyncio.open_connection(self.host, self.port)
-                self._connection = Connection(reader, writer)
+                self._connection = Connection(reader, writer, self.idle_timeout)
             return self._connection
+
+    def _retire(self, connection: Connection) -> None:
+        """
+        Let the next request use a new connection, as this one may be dead without the
+        operating system knowing it. Requests that are in progress can still finish.
+        """
+        self._retired = {c for c in self._retired if not c.is_closing()}
+        if self._connection is connection:
+            self._connection = None
+            self._retired.add(connection)
+            connection.retire()
 
     async def connect(self) -> None:
         """Connect to the server, does nothing if already connected."""
@@ -844,7 +916,10 @@ class AIOModbusClient:
     async def close(self) -> None:
         """Close the connection, requests in progress fail with a `ConnectionError`."""
         connection, self._connection = self._connection, None
+        retired, self._retired = self._retired, set()
         if connection is not None:
+            await connection.close()
+        for connection in retired:
             await connection.close()
 
     async def reconnect(self) -> None:

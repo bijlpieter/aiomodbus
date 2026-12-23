@@ -2,6 +2,7 @@
 
 import asyncio
 import struct
+from contextlib import suppress
 
 import pytest
 
@@ -284,6 +285,112 @@ async def test_client_timeout_option():
         async with AIOModbusClient(HOST, server.port, timeout=0.05) as client:
             with pytest.raises(TimeoutError):
                 await client.read_coils(1)
+
+
+async def wait_until(condition) -> None:
+    async with asyncio.timeout(3):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def test_idle_timeout():
+    server = SlowServer(port=0)
+    async with asyncio.timeout(5), server:
+        async with AIOModbusClient(HOST, server.port, idle_timeout=0.15) as client:
+            # Requests postpone it, also if they take longer than the timeout
+            await client.read_coils(1)
+            for _ in range(4):
+                await asyncio.sleep(0.08)
+                assert client.is_connected()
+                await client.read_coils(0)
+            await wait_until(lambda: not client.is_connected())
+            await wait_until(lambda: not server.clients)
+
+            await client.read_coils(0)
+            assert client.is_connected()
+
+        # Also without any requests
+        async with AIOModbusClient(HOST, server.port, idle_timeout=0.05) as client:
+            await wait_until(lambda: not client.is_connected())
+
+        async with AIOModbusClient(HOST, server.port, idle_timeout=None) as client:
+            await client.read_coils(0)
+            assert client._connection is not None
+            assert client._connection._idle_timer is None
+
+
+async def test_reconnects_if_nothing_is_received():
+    connections = 0
+
+    async def respond(reader, writer):
+        """Only the second connection works."""
+        nonlocal connections
+        connections += 1
+        is_working = connections > 1
+        with suppress(asyncio.IncompleteReadError):
+            while True:
+                header = await reader.readexactly(12)
+                if is_working:
+                    writer.write(header[:2] + bytes.fromhex("0000 0004 01 01 01 01"))
+        writer.close()
+
+    async with asyncio.timeout(5), await asyncio.start_server(respond, HOST, 0) as s:
+        port = s.sockets[0].getsockname()[1]
+        async with AIOModbusClient(HOST, port, timeout=0.1) as client:
+            with pytest.raises(TimeoutError):
+                await client.read_coils(0)
+            assert not client.is_connected()
+            assert (await client.read_coils(0)).values == [True]
+            assert connections == 2
+
+
+async def test_timeout_keeps_a_working_connection():
+    class Server(AIOModbusServer):
+        async def _handle_client(self, reader, writer):
+            """Responds to all but address 1."""
+            header, pdu = await self._handle_client_read(reader)
+            request = ModbusRequest.parse_request(pdu)
+            if request.address != 1:
+                await self._handle_client_write(
+                    writer, header, request.dummy_response()
+                )
+
+    server = Server(port=0)
+    async with asyncio.timeout(5), server:
+        async with AIOModbusClient(HOST, server.port, timeout=0.2) as client:
+            connection = client._connection
+            lost = asyncio.create_task(client.read_coils(1))
+            await asyncio.sleep(0.05)
+            await client.read_coils(0)
+            with pytest.raises(TimeoutError):
+                await lost
+            assert client._connection is connection
+            await client.read_coils(0)
+            assert client.is_connected()
+
+
+async def test_requests_in_progress_finish_if_another_times_out():
+    server = SlowServer(port=0)
+    async with asyncio.timeout(5), server:
+        async with AIOModbusClient(HOST, server.port, timeout=0.2) as client:
+            first = asyncio.create_task(client.read_coils(1))
+            await asyncio.sleep(0.12)
+            second = asyncio.create_task(client.read_coils(0))
+            with pytest.raises(TimeoutError):
+                await first
+            await client.read_coils(0)  # On a new connection
+            assert len(server.clients) == 2
+            await second
+            await wait_until(lambda: len(server.clients) == 1)
+
+            # Closing the client also closes a replaced connection
+            first = asyncio.create_task(client.read_coils(1))
+            await asyncio.sleep(0.12)
+            second = asyncio.create_task(client.read_coils(0))
+            with pytest.raises(TimeoutError):
+                await first
+        with pytest.raises(ConnectionError):
+            await second
 
 
 async def test_close_fails_requests_in_progress():

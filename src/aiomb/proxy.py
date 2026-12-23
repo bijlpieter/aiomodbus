@@ -34,8 +34,10 @@ class AIOModbusProxy(AIOModbusServer):
         port: TCP port to listen on, use 0 to pick a free one (see the `port` property).
         max_concurrent: How many requests each target gets at the same time. Others
             wait for their turn, as many devices only support one.
-        timeouts: The timeouts of `AIOModbusServer`. The `handle_timeout` includes
-            waiting for other requests.
+        handle_timeout: Seconds that a request may take, including waiting for others.
+            Should be longer than the `timeout` of the clients.
+        total_timeout: Seconds for a whole request, including waiting for it.
+        timeouts: The other timeouts of `AIOModbusServer`.
     """
 
     _TIMEOUT_EXCEPTION = GatewayTargetDeviceFailedToRespondException
@@ -46,9 +48,17 @@ class AIOModbusProxy(AIOModbusServer):
         host: str = "127.0.0.1",
         port: int = 502,
         max_concurrent: int = 1,
+        handle_timeout: float = 15.0,
+        total_timeout: float = 30.0,
         **timeouts: float,
     ):
-        super().__init__(host, port, **timeouts)
+        super().__init__(
+            host,
+            port,
+            handle_timeout=handle_timeout,
+            total_timeout=total_timeout,
+            **timeouts,
+        )
         if max_concurrent < 1:
             raise ValueError("max_concurrent must be at least 1")
         self.target = target

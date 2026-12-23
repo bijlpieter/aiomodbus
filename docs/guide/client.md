@@ -17,6 +17,7 @@ The snippets assume that they run in an `async` function with a connected `clien
 | `wordorder`  | `">"`          | See [byte and word order](#byte-and-word-order)                 |
 | `addressing` | `"zero-based"` | See [addressing](#addressing)                                   |
 | `timeout`    | `10.0`         | Seconds a request may take, see [timeouts](#timeouts)           |
+| `idle_timeout` | `300.0`      | Seconds without requests after which the connection is closed   |
 
 ## Connection
 
@@ -34,7 +35,10 @@ finally:
     await client.close()
 ```
 
-If the connection was closed, by you or by the server, the next request opens a new one.
+The connection is closed after 5 minutes without requests, since many devices only accept a few connections
+at the same time. Use `idle_timeout` to change this, or `idle_timeout=None` to keep it open.
+
+If the connection was closed, for any reason, the next request opens a new one.
 
 ## Reading
 
@@ -198,5 +202,8 @@ async with asyncio.timeout(3):
     response = await client.read_holding_registers(address=0)
 ```
 
-A request that times out or is cancelled does not affect other requests, and the connection
-stays open. If a device stops responding altogether, `reconnect()` forces a new connection.
+A request that times out or is cancelled does not affect other requests.
+
+If a request exceeds the `timeout` of the client and nothing was received in the meantime, the connection may
+be dead. The next request then opens a new one. This does not happen if you use `asyncio.timeout`, as you can
+stop waiting for any reason. Call `reconnect()` to force a new connection yourself.

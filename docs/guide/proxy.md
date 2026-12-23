@@ -23,8 +23,8 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-Addresses, values and unit IDs are passed on unchanged. Of the options of the client, only the `host`, `port`
-and `timeout` matter here. It connects when the first request arrives, so the proxy also starts if the
+Addresses, values and unit IDs are passed on unchanged. Of the options of the client, only the `host`, `port`,
+`timeout` and `idle_timeout` matter here. It connects when the first request arrives, so the proxy also starts if the
 device is offline, and it is closed together with the proxy.
 
 !!! warning
@@ -103,6 +103,7 @@ Errors of the device are passed on unchanged. The proxy itself adds these:
 Failed requests are not repeated, as the device may have handled a write before the connection was lost.
 Whoever sent the request can decide to try again.
 
-The options and timeouts are those of [`AIOModbusServer`](server.md). The `handle_timeout`, of 10 seconds by
-default, includes waiting for other requests. Programs often give up sooner than that, so make sure that their
+The options are those of [`AIOModbusServer`](server.md), with a `handle_timeout` of 15 seconds and a
+`total_timeout` of 30 seconds. The `handle_timeout` includes waiting for other requests. Keep it longer than
+the `timeout` of your clients, so that they notice when a connection is dead. Programs often give up sooner than that, so make sure that their
 timeout is longer than that of the proxy if you want them to receive these errors.

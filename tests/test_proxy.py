@@ -191,6 +191,14 @@ async def test_invalid_response(respond):
                 await client.read_u16(0)
 
 
+async def test_default_timeouts_let_the_client_notice_a_dead_connection():
+    target = AIOModbusClient(HOST)
+    proxy = AIOModbusProxy(target)
+    assert target.timeout is not None
+    assert target.timeout < proxy.handle_timeout
+    assert proxy.handle_timeout + proxy.read_timeout < proxy.total_timeout
+
+
 @pytest.mark.parametrize("max_concurrent", [1, 2])
 async def test_max_concurrent(max_concurrent):
     active = highest = 0
