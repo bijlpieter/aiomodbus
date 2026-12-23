@@ -5,7 +5,7 @@ import logging
 import struct
 import traceback
 from contextlib import suppress
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from aiomb.exception import (
     IllegalDataAddressException,
@@ -170,6 +170,10 @@ class AIOModbusServer:
         except ModbusException as e:
             logger.debug(f"Handler returned ModbusException: {e!r}")
             response = e
+            if e.fc() == 0:  # Not a change of `e`, as it can be raised more than once
+                response = ModbusException(
+                    request.FUNCTION_CODE, str(e), e.exception_code
+                )
         except Exception as e:
             logger.error(f"Handler raised unexpected exception: {e!r}")
             response = ServerDeviceFailureException(request.FUNCTION_CODE)
@@ -312,6 +316,140 @@ class AIOModbusDummy(AIOModbusServer):
                 self.registers.update(request.to_dict())
                 return request.expected_response()
         raise NotImplementedError(f"Unsupported request type: {type(request)}")
+
+
+class AIOModbusSimpleServer(AIOModbusServer):
+    """
+    A server with a method for each type of request. Subclass it and override the ones
+    that you need. They receive and return plain values: a list of booleans for coils
+    and discrete inputs, and 2 bytes for each register.
+
+    Raise a `ModbusException`, such as `IllegalDataAddressException()`, to return an
+    error to the client. Addresses are zero-based, as they are sent.
+
+    Args:
+        host: Interface to listen on, use "0.0.0.0" for all IPv4 interfaces.
+        port: TCP port to listen on, use 0 to pick a free one (see the `port` property).
+        unimplemented: What methods do that are not overridden. With "error", they raise
+            an `IllegalDataAddressException`. With "zeros", reads return 0 or False, and
+            writes are confirmed but ignored.
+        **kwargs: The timeouts of `AIOModbusServer`.
+    """
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 502,
+        unimplemented: Literal["error", "zeros"] = "error",
+        **kwargs: float,
+    ):
+        super().__init__(host, port, **kwargs)
+        if unimplemented not in ("error", "zeros"):
+            raise ValueError(f'Should be "error" or "zeros": {unimplemented!r}')
+        self.unimplemented: Literal["error", "zeros"] = unimplemented
+
+    def _check_unimplemented(self) -> None:
+        if self.unimplemented == "error":
+            raise IllegalDataAddressException(message="Not implemented by this server")
+
+    async def read_coils_request(
+        self, address: int, quantity: int, uid: int
+    ) -> list[bool]:
+        """Return the values of `quantity` coils (function code 1)."""
+        self._check_unimplemented()
+        return [False] * quantity
+
+    async def read_discrete_inputs_request(
+        self, address: int, quantity: int, uid: int
+    ) -> list[bool]:
+        """Return the values of `quantity` discrete inputs (function code 2)."""
+        self._check_unimplemented()
+        return [False] * quantity
+
+    async def read_holding_registers_request(
+        self, address: int, quantity: int, uid: int
+    ) -> bytes:
+        """
+        Return the values of `quantity` holding registers, 2 bytes for each (function
+        code 3).
+        """
+        self._check_unimplemented()
+        return bytes(2 * quantity)
+
+    async def read_input_registers_request(
+        self, address: int, quantity: int, uid: int
+    ) -> bytes:
+        """
+        Return the values of `quantity` input registers, 2 bytes for each (function code
+        4).
+        """
+        self._check_unimplemented()
+        return bytes(2 * quantity)
+
+    async def write_single_coil_request(
+        self, address: int, value: bool, uid: int
+    ) -> None:
+        """
+        Store the value of one coil (function code 5). Calls
+        `write_multiple_coils_request` by default.
+        """
+        await self.write_multiple_coils_request(address, [value], uid)
+
+    async def write_single_register_request(
+        self, address: int, value: bytes, uid: int
+    ) -> None:
+        """
+        Store the 2 bytes of one holding register (function code 6). Calls
+        `write_multiple_registers_request` by default.
+        """
+        await self.write_multiple_registers_request(address, value, uid)
+
+    async def write_multiple_coils_request(
+        self, address: int, values: list[bool], uid: int
+    ) -> None:
+        """Store the values of one or more coils (function code 15)."""
+        self._check_unimplemented()
+
+    async def write_multiple_registers_request(
+        self, address: int, values: bytes, uid: int
+    ) -> None:
+        """
+        Store the values of one or more holding registers, 2 bytes for each (function
+        code 16).
+        """
+        self._check_unimplemented()
+
+    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
+        """Calls the method for the type of request."""
+        address = request.address
+        match request:
+            case ReadCoils(quantity=quantity):
+                bits = await self.read_coils_request(address, quantity, uid)
+                return request.make_response(bits)
+            case ReadDiscreteInputs(quantity=quantity):
+                bits = await self.read_discrete_inputs_request(address, quantity, uid)
+                return request.make_response(bits)
+            case ReadHoldingRegisters(quantity=quantity):
+                data = await self.read_holding_registers_request(address, quantity, uid)
+                return request.make_response(data)
+            case ReadInputRegisters(quantity=quantity):
+                data = await self.read_input_registers_request(address, quantity, uid)
+                return request.make_response(data)
+            case WriteSingleCoil():
+                await self.write_single_coil_request(address, request.value, uid)
+                return request.expected_response()
+            case WriteSingleRegister():
+                await self.write_single_register_request(address, request.value, uid)
+                return request.expected_response()
+            case WriteMultipleCoils():
+                await self.write_multiple_coils_request(address, request.values, uid)
+                return request.expected_response()
+            case WriteMultipleRegisters():
+                await self.write_multiple_registers_request(
+                    address, request.values, uid
+                )
+                return request.expected_response()
+        raise IllegalFunctionException(request.FUNCTION_CODE)
 
 
 class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):

@@ -23,15 +23,16 @@ class ModbusException(AIOMBResponseException):
     Base class of the errors in the Modbus specification.
 
     The client raises these if the server returns an error, or if a request is invalid.
-    Raise them in a server to return an error to the client. An error code without a
-    class of its own is raised as a plain `ModbusException`.
+    Raise them in a server to return an error to the client, the function code is then
+    optional. An error code without a class of its own is raised as a plain
+    `ModbusException`.
     """
 
     EXCEPTION_CODE = 0
 
     def __init__(
         self,
-        function_code: int,
+        function_code: int = 0,
         message: str | None = None,
         exception_code: int | None = None,
     ) -> None:
@@ -40,14 +41,14 @@ class ModbusException(AIOMBResponseException):
             self.EXCEPTION_CODE if exception_code is None else exception_code
         )
         if message is None:
-            message = (
-                f"{type(self).__name__} (function code {self.fc()},"
-                f" exception code {self.exception_code})"
-            )
+            codes = f"exception code {self.exception_code}"
+            if self.fc() != 0:
+                codes = f"function code {self.fc()}, {codes}"
+            message = f"{type(self).__name__} ({codes})"
         super().__init__(message)
 
     def fc(self) -> int:
-        """The function code of the request that failed."""
+        """The function code of the request that failed, or 0 if it is not known."""
         return self.function_code & ~0x80
 
     def to_bytes(self) -> bytes:

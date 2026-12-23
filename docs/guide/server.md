@@ -1,53 +1,79 @@
 # Server
 
-Subclass `AIOModbusServer` and override `handle`. It receives the parsed request and the
-unit ID, and returns a response:
+Subclass `AIOModbusSimpleServer`, and override the methods for the requests that you want to support:
 
 ```py
 import asyncio
 import struct
 
-from aiomb import AIOModbusServer
-from aiomb.exception import IllegalDataAddressException, IllegalFunctionException
-from aiomb.functions import (
-    ModbusRequest,
-    ModbusResponse,
-    ReadHoldingRegisters,
-    WriteSingleRegister,
-)
+from aiomb import AIOModbusSimpleServer
+from aiomb.exception import IllegalDataAddressException
 
 
-class MyServer(AIOModbusServer):
+class MyServer(AIOModbusSimpleServer):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.registers = [0] * 100
+        self.registers = bytearray(200)  # 100 registers of 2 bytes
 
-    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
-        match request:
-            case ReadHoldingRegisters():
-                if request.address + request.quantity > len(self.registers):
-                    raise IllegalDataAddressException(request.FUNCTION_CODE)
-                values = [self.registers[address] for address in request.range()]
-                return request.make_response(struct.pack(f">{len(values)}H", *values))
-            case WriteSingleRegister():
-                if request.address >= len(self.registers):
-                    raise IllegalDataAddressException(request.FUNCTION_CODE)
-                self.registers[request.address] = request.to_int()
-                return request.expected_response()
-        raise IllegalFunctionException(request.FUNCTION_CODE)
+    async def read_holding_registers_request(
+        self, address: int, quantity: int, uid: int
+    ) -> bytes:
+        if address + quantity > 100:
+            raise IllegalDataAddressException()
+        return bytes(self.registers[2 * address : 2 * (address + quantity)])
+
+    async def write_multiple_registers_request(
+        self, address: int, values: bytes, uid: int
+    ) -> None:
+        if 2 * address + len(values) > 200:
+            raise IllegalDataAddressException()
+        self.registers[2 * address : 2 * address + len(values)] = values
+
+    async def read_input_registers_request(
+        self, address: int, quantity: int, uid: int
+    ) -> bytes:
+        if (address, quantity) != (0, 2):
+            raise IllegalDataAddressException()
+        return struct.pack(">f", 21.5)  # A temperature
 
 
 if __name__ == "__main__":
     asyncio.run(MyServer(host="127.0.0.1", port=5020).serve_forever())
 ```
 
-- For reads, `request.make_response(values)` builds the matching response and checks its
-  length. Pass a list of `bool` for coils and discrete inputs, or `bytes` for registers.
-- For writes, `request.expected_response()` builds the confirmation.
+There is a method for each function code. They all have `_request` at the end of their name, and also receive
+the unit ID as `uid`:
+
+| Code | Method                             | Arguments             | Returns      |
+| ---- | ---------------------------------- | --------------------- | ------------ |
+| 1    | `read_coils_request`               | `address`, `quantity` | `list[bool]` |
+| 2    | `read_discrete_inputs_request`     | `address`, `quantity` | `list[bool]` |
+| 3    | `read_holding_registers_request`   | `address`, `quantity` | `bytes`      |
+| 4    | `read_input_registers_request`     | `address`, `quantity` | `bytes`      |
+| 5    | `write_single_coil_request`        | `address`, `value`: a `bool` | `None` |
+| 6    | `write_single_register_request`    | `address`, `value`: 2 `bytes` | `None` |
+| 15   | `write_multiple_coils_request`     | `address`, `values`: a `list[bool]` | `None` |
+| 16   | `write_multiple_registers_request` | `address`, `values`: `bytes` | `None` |
+
+- Return exactly `quantity` values, or 2 bytes for each register.
+- The methods to write a single value call the ones for multiple values, so you normally only need the latter.
+- Addresses are zero-based, as they are sent.
 - Raise a [Modbus exception](errors.md) to send that error to the client. Any other exception,
-  or a handler timeout, is sent as `ServerDeviceFailureException`.
-- Invalid requests and unsupported function codes are answered for you, without calling
-  `handle`.
+  a result with the wrong length or a timeout is sent as `ServerDeviceFailureException`.
+- Invalid requests and unsupported function codes are answered for you.
+
+Methods that you do not override raise an `IllegalDataAddressException`. Use `unimplemented="zeros"` to return
+`0` or `False` instead, and to confirm but ignore writes:
+
+```py
+from aiomb import AIOModbusClient
+
+async with AIOModbusSimpleServer(port=0, unimplemented="zeros") as server:
+    async with AIOModbusClient(host="127.0.0.1", port=server.port) as client:
+        print(await client.read_u16s(address=0, count=3))  #> (0, 0, 0)
+```
+
+## Running a server
 
 Use `serve_forever()` to run until cancelled, `async with server:` to run it alongside other
 code, or `serve()` and `close()` for manual control.
@@ -77,6 +103,50 @@ async with AIOModbusDummy(port=0) as server:
 Modbus TCP has no authentication or encryption, so only expose a server on networks you
 trust.
 
+## Handling request objects
+
+For full control, subclass `AIOModbusServer` and override `handle`. It receives every
+[request](requests.md) as an object, with the unit ID, and returns a response. This is useful to treat all
+requests in the same way, for example to log them or to pass them on:
+
+```py
+import struct
+
+from aiomb import AIOModbusServer
+from aiomb.exception import IllegalDataAddressException, IllegalFunctionException
+from aiomb.functions import (
+    ModbusRequest,
+    ModbusResponse,
+    ReadHoldingRegisters,
+    WriteSingleRegister,
+)
+
+
+class MyServer(AIOModbusServer):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.registers = [0] * 100
+
+    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
+        match request:
+            case ReadHoldingRegisters():
+                if request.address + request.quantity > len(self.registers):
+                    raise IllegalDataAddressException()
+                values = [self.registers[address] for address in request.range()]
+                return request.make_response(struct.pack(f">{len(values)}H", *values))
+            case WriteSingleRegister():
+                if request.address >= len(self.registers):
+                    raise IllegalDataAddressException()
+                self.registers[request.address] = request.to_int()
+                return request.expected_response()
+        raise IllegalFunctionException()
+```
+
+- For reads, `request.make_response(values)` builds the matching response and checks its
+  length. Pass a list of `bool` for coils and discrete inputs, or `bytes` for registers.
+- For writes, `request.expected_response()` builds the confirmation.
+- Errors work in the same way as above.
+
 ## Serving a specification
 
 `AIOModbusSpecificationServer` serves the values of a [specification](specifications.md),
@@ -98,7 +168,7 @@ class Heater(Specification):
 class HeaterServer(AIOModbusSpecificationServer[Heater]):
     async def on_write(self, changes: dict[str, Any], uid: int) -> None:
         if changes["setpoint"] < self.values.temperature:
-            raise IllegalDataValueException(16, "This heater cannot cool")
+            raise IllegalDataValueException(message="This heater cannot cool")
 
 
 async def main():
@@ -118,8 +188,7 @@ if __name__ == "__main__":
 Pass the same `byteorder`, `wordorder` and `addressing` as the client uses. The other
 arguments are those of `AIOModbusServer`. Overriding `on_write` is optional. It receives the
 new values by name, such as `"phases.0.voltage"`, before they are stored. Raise a
-[Modbus exception](errors.md) to refuse them all; its function code is replaced by that of the
-request, so any value will do.
+[Modbus exception](errors.md) to refuse them all.
 
 | A client...                                      | Result                                     |
 | ------------------------------------------------ | ------------------------------------------ |
