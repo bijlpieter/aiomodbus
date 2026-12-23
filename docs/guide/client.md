@@ -65,8 +65,35 @@ They read holding registers, unless you pass `table="input"`. One request reads 
 so for example 62 values of 32 bits. `read_i8s` and `read_u8s` need an even `count`, since each
 register holds two values.
 
-To read values of different types with one request, describe them in a
-[specification](specifications.md).
+### Values of different types
+
+`read_struct` reads values of different types with one request, and returns them as a tuple. Describe them with the
+[format characters](https://docs.python.org/3/library/struct.html#format-characters) of Python's `struct` module:
+
+```py
+# Two u32s, 4 bytes to skip, a u16 and two f32s
+await client.write_struct(address=300, format="2I 4x H 2f", data=[1, 2, 3, 21.5, 30.0])
+print(await client.read_struct(address=300, format="2I 4x H 2f"))  #> (1, 2, 3, 21.5, 30.0)
+```
+
+| Character         | Type                  | Registers      |
+| ----------------- | --------------------- | -------------- |
+| `h` `i` `q`       | `i16` `i32` `i64`     | 1, 2 and 4     |
+| `H` `I` `Q`       | `u16` `u32` `u64`     | 1, 2 and 4     |
+| `e` `f` `d`       | `f16` `f32` `f64`     | 1, 2 and 4     |
+| `F` `D`           | `c64` `c128`          | 4 and 8        |
+| `b` `B`           | `i8` `u8`             | Half           |
+| `10s`             | `bytes` of length 10  | Half for each byte |
+| `x`               | Skips a byte          | Half           |
+
+- The number of registers follows from the format. It should be a whole number, and values of 16 bits or more should
+  start at a whole register. Otherwise you get a `ValueError`; add an `x` to skip a byte.
+- The byte and word order of the client apply to each value, so the format cannot start with `<` or `>`. As
+  for other raw bytes, they do not apply to `s`.
+- It reads from input registers with `table="input"`.
+- `write_struct` writes zeros to the bytes that you skip with `x`.
+
+If you use the values in more than one place, a [specification](specifications.md) gives them names.
 
 ### Coils and discrete inputs
 
@@ -187,7 +214,7 @@ them exactly as they are on the wire:
 
 | Method                                                            | `byteorder`   | `wordorder` |
 | ----------------------------------------------------------------- | ------------- | ----------- |
-| Data types, such as `read_f32` and `write_u32s`                   | Yes           | Yes         |
+| Data types, such as `read_f32`, `write_u32s` and `read_struct`    | Yes           | Yes         |
 | A `Register`, on its own or in a specification                    | Yes           | Yes         |
 | `read_register_bits`                                              | Yes           | No          |
 | `write_single_register`                                           | Not for `bytes` | No        |

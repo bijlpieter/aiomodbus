@@ -1,5 +1,6 @@
 """Conversions between bytes and values."""
 
+import re
 import struct
 from collections.abc import Sequence
 from typing import Any, Literal
@@ -19,6 +20,9 @@ _OFFSETS: dict[str, Offsets] = {
 # The struct format characters of complex numbers, and those of their two parts. Python
 # itself only supports the former since version 3.14.
 _COMPLEX_PARTS = {"F": "f", "D": "d"}
+
+# An optional count and a format character
+_STRUCT_ITEM = re.compile(r"(\d*)([xcbB?hHiIlLqQefdFDs])")
 
 
 def get_offsets(addressing: Addressing) -> Offsets:
@@ -151,6 +155,88 @@ def decode(
     if wordorder == "<":
         data = swap_words(data, get_size(dtype))
     return unpack(dtype, data, byteorder)
+
+
+def parse_struct(format: str) -> list[tuple[str, int]]:
+    """
+    Split a struct format, such as "2I4xf", into its format characters and their counts.
+    Raises a `ValueError` if it does not consist of whole registers.
+    """
+    if format[:1] in tuple("@=<>!"):
+        raise ValueError(
+            f"Format {format!r} should not start with {format[0]!r}, the byteorder and"
+            " wordorder apply instead"
+        )
+    items: list[tuple[str, int]] = []
+    size = 0
+    for part in format.split():
+        position = 0
+        while position < len(part):
+            match = _STRUCT_ITEM.match(part, position)
+            if match is None:
+                raise ValueError(f"Invalid format {format!r} at {part[position:]!r}")
+            position = match.end()
+            count, dtype = int(match[1] or 1), match[2]
+            if size % 2 != 0 and get_size(dtype) > 1:
+                raise ValueError(
+                    f"{match[0]!r} in format {format!r} does not start at a whole"
+                    ' register, use "x" to skip a byte'
+                )
+            items.append((dtype, count))
+            size += count * get_size(dtype)
+    if size == 0:
+        raise ValueError(f"Format {format!r} is empty")
+    if size % 2 != 0:
+        raise ValueError(
+            f"Format {format!r} is {size} bytes, which is not a whole number of"
+            ' registers. Use "x" to skip a byte'
+        )
+    return items
+
+
+def count_struct_registers(format: str) -> int:
+    """The number of registers of a struct format."""
+    return sum(count * get_size(dtype) for dtype, count in parse_struct(format)) // 2
+
+
+def encode_struct(
+    format: str, values: Sequence[Any], byteorder: Order, wordorder: Order
+) -> bytes:
+    """Convert values of a struct format to the bytes of registers."""
+    items = parse_struct(format)
+    # Text is a single value, and skipped bytes are none
+    counts = [{"s": 1, "x": 0}.get(dtype, count) for dtype, count in items]
+    if len(values) != sum(counts):
+        raise ValueError(
+            f"Format {format!r} needs {sum(counts)} values, not {len(values)}"
+        )
+    result = b""
+    start = 0
+    for (dtype, size), count in zip(items, counts):
+        part = values[start : start + count]
+        start += count
+        if dtype == "x":
+            result += bytes(size)
+        elif dtype == "s":
+            if len(part[0]) > size:  # Otherwise, struct leaves out the rest
+                raise ValueError(f"Value {part[0]!r} does not fit in {size} bytes")
+            result += struct.pack(f"{size}s", part[0])
+        else:
+            result += encode(dtype, part, byteorder, wordorder)
+    return result
+
+
+def decode_struct(
+    format: str, data: bytes, byteorder: Order, wordorder: Order
+) -> tuple[Any, ...]:
+    """The reverse of `encode_struct`."""
+    values: list[Any] = []
+    start = 0
+    for dtype, count in parse_struct(format):
+        end = start + count * get_size(dtype)
+        values += decode(dtype, data[start:end], byteorder, wordorder)
+        start = end
+    return tuple(values)
 
 
 class PrettyRepr:

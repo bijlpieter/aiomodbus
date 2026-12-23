@@ -114,7 +114,7 @@ If you need full control over what is sent, you can also create the
 | Text or bytes | `read_str(0, quantity=8)`, `read_bytes(0, quantity=3)` | `String(address=0, quantity=8)`, `Bytes(address=0, quantity=3)` |
 | Bits of a register | `read_register_bits(0)` | A `Flag` as [enum](guide/registers.md#enums) |
 | A coil or discrete input | `read_bit(0)`, `read_bit(0, table="discrete")` | `Coil(address=0)`, `DiscreteInput(address=0)` |
-| Values of different types at once | Several requests | A [specification](guide/specifications.md) |
+| Values of different types at once | `read_struct(0, "2IHf")` | A [specification](guide/specifications.md) |
 
 To read a value without writing any code, use the [command line](guide/cli.md).
 
@@ -131,7 +131,8 @@ print(await client.read_f32(address=0, table="input"))  #> 1234.5
 
 They use holding registers, unless you read with `table="input"`.
 
-Use `read_f32s` to read several floats at once, and `read_str`, `read_bytes` or `read_register_bits` for data
+Use `read_f32s` to read several floats at once, [`read_struct`](guide/client.md#values-of-different-types) for values
+of different types, and `read_str`, `read_bytes` or `read_register_bits` for data
 that is not a number.
 
 The [`byteorder`, `wordorder`](guide/client.md#byte-and-word-order) and

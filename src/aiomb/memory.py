@@ -17,7 +17,16 @@ from aiomb.register import (
     get_quantity,
     to_raw_values,
 )
-from aiomb.util import Order, check_orders, count_registers, decode, encode_sequence
+from aiomb.util import (
+    Order,
+    check_orders,
+    count_registers,
+    count_struct_registers,
+    decode,
+    decode_struct,
+    encode_sequence,
+    encode_struct,
+)
 
 type Ranges = range | Iterable[range]
 
@@ -233,6 +242,16 @@ class RegisterMemory(_Memory[RegisterTable]):
     def _write(self, address: int, dtype: str, data: Sequence[Any]) -> None:
         """Write values of a struct format character."""
         encoded = encode_sequence(dtype, data, self.byteorder, self.wordorder)
+        self.write_bytes(address, encoded)
+
+    def read_struct(self, address: int, format: str) -> tuple[Any, ...]:
+        """Read values of different types, with a format such as "2I4xf"."""
+        data = self.read_bytes(address, count_struct_registers(format))
+        return decode_struct(format, data, self.byteorder, self.wordorder)
+
+    def write_struct(self, address: int, format: str, data: Sequence[Any]) -> None:
+        """Write values of different types, bytes skipped with "x" become zeros."""
+        encoded = encode_struct(format, data, self.byteorder, self.wordorder)
         self.write_bytes(address, encoded)
 
     def read_i8s(self, address: int, count: int) -> tuple[int, ...]:

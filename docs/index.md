@@ -12,6 +12,7 @@ await client.read_u16s(address=0, count=10)  # several integers
 await client.read_i32(address=4, table="input")  # from input registers
 await client.read_str(address=20, quantity=8)  # text
 await client.read_bit(address=0)  # a coil
+await client.read_struct(address=30, format="2I4xf")  # different types at once
 
 await client.write_f32(address=100, value=21.5)
 await client.write_u16s(address=0, data=[1, 2, 3])

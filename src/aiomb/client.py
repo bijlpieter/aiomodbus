@@ -48,8 +48,11 @@ from aiomb.util import (
     Order,
     check_orders,
     count_registers,
+    count_struct_registers,
     decode,
+    decode_struct,
     encode_sequence,
+    encode_struct,
     get_offsets,
     swap_bytes,
 )
@@ -401,6 +404,27 @@ class AIOModbusClient:
         """
         return await self._read_registers(table, address, quantity, uid)
 
+    async def read_struct(
+        self,
+        address: int,
+        format: str,
+        *,
+        uid: int | None = None,
+        table: RegisterTable = "holding",
+    ) -> tuple[Any, ...]:
+        """
+        Read values of different types with one request, of at most 125 registers. The
+        format has the characters of Python's `struct` module: "2I4xf" is two u32s, 4
+        bytes to skip and an f32.
+
+        The byte and word order are those of the client, so do not start the format with
+        a character such as ">". Raises a `ValueError` if the format is not a whole
+        number of registers, or if a value of 16 bits or more starts halfway one.
+        """
+        quantity = count_struct_registers(format)
+        data = await self._read_registers(table, address, quantity, uid)
+        return decode_struct(format, data, self.byteorder, self.wordorder)
+
     async def read_str(
         self,
         address: int,
@@ -732,6 +756,17 @@ class AIOModbusClient:
     ) -> WriteMultipleRegistersResponse:
         """Write values of a struct format character to holding registers."""
         values = encode_sequence(dtype, data, self.byteorder, self.wordorder)
+        return await self.write_multiple_registers(address, values, uid=uid)
+
+    async def write_struct(
+        self, address: int, format: str, data: Sequence[Any], *, uid: int | None = None
+    ) -> WriteMultipleRegistersResponse:
+        """
+        Write values of different types with one request, of at most 123 holding
+        registers. See `read_struct` for the format. Bytes that are skipped with "x" are
+        written as zeros.
+        """
+        values = encode_struct(format, data, self.byteorder, self.wordorder)
         return await self.write_multiple_registers(address, values, uid=uid)
 
     async def write_i8s(
