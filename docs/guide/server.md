@@ -94,16 +94,40 @@ class Thermostat(AIOModbusMemoryServer):
     async def on_write_registers(
         self, addresses: range, new: RegisterMemory, uid: int
     ) -> None:
-        if new.read_f32(10) > 80:
+        old_setpoint, setpoint = self.holding.read_f32(10), new.read_f32(10)
+        if setpoint > 80:
             raise IllegalDataValueException()
-        if 10 in addresses:
-            old = self.holding.read_f32(10)
-            print(f"Setpoint changes from {old} to {new.read_f32(10)}")
+        if setpoint != old_setpoint:
+            print(f"Setpoint changes from {old_setpoint} to {setpoint}")
 ```
 
 These are called just before the values are stored. `new` is a copy of the memory that already has the new
 values, while `self.holding` still has the old ones. If you raise a [Modbus exception](errors.md), nothing is
 stored and the client gets that error.
+
+`addresses` are all the addresses that the client wrote, also if they keep the same value. Compare `new` with the
+memory to find out which ones change:
+
+```py
+from aiomb.memory import BitMemory
+
+
+class ChangeLogger(AIOModbusMemoryServer):
+    async def on_write_registers(
+        self, addresses: range, new: RegisterMemory, uid: int
+    ) -> None:
+        changed = [a for a in addresses if new[a] != self.holding[a]]
+        print(f"Changed registers: {changed}")
+
+    async def on_write_coils(self, addresses: range, new: BitMemory, uid: int) -> None:
+        changed = {a: new[a] for a in addresses if new[a] != self.coils[a]}
+        print(f"Changed coils: {changed}")
+```
+
+For a value that takes up several registers, compare the value itself, as the thermostat does. Often only some of its
+registers change, and a client can also write just one of them.
+
+To work with names instead of addresses, [serve a specification](#serving-a-specification).
 
 ## Answering requests yourself
 
