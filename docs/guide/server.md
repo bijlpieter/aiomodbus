@@ -101,6 +101,10 @@ class Thermostat(AIOModbusMemoryServer):
             print(f"Setpoint changes from {old_setpoint} to {setpoint}")
 ```
 
+Registers are written one at a time, so other clients wait until `on_write_registers` is done. Do not write to the
+server itself with a client in there: it would wait for its own request, and fail after the `handle_timeout`. Change
+`self.holding` instead.
+
 These are called just before the values are stored. `new` is a copy of the memory that already has the new
 values, while `self.holding` still has the old ones. If you raise a [Modbus exception](errors.md), nothing is
 stored and the client gets that error.
@@ -185,9 +189,13 @@ the unit ID as `uid`:
 | 6    | `write_single_register_request`    | `address`, `value`: 2 `bytes` | `None` |
 | 15   | `write_multiple_coils_request`     | `address`, `values`: a `list[bool]` | `None` |
 | 16   | `write_multiple_registers_request` | `address`, `values`: `bytes` | `None` |
+| 22   | `mask_write_register_request`      | `address`, `and_mask`, `or_mask` | `None` |
 
 - Return exactly `quantity` values, or 2 bytes for each register.
 - The methods to write a single value call the ones for multiple values, so you normally only need the latter.
+- `mask_write_register_request` changes some bits of a register. By default it reads the register and writes the result
+  with the other methods, so you normally do not need it. If your methods `await` something, another client can
+  write in between; override it if your storage can change bits in one step.
 - Addresses are zero-based, as they are sent.
 - Raise a [Modbus exception](errors.md) to send that error to the client. Any other exception,
   a result with the wrong length or a timeout is sent as `ServerDeviceFailureException`.

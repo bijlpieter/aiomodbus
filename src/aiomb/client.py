@@ -2,12 +2,14 @@
 
 import asyncio
 import struct
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from typing import Any, Self, overload
 
 from aiomb.exception import IllegalDataAddressException, ServerResponseError
 from aiomb.functions import (
+    MaskWriteRegister,
+    MaskWriteRegisterResponse,
     ModbusRequest,
     ModbusResponse,
     ReadBitsResponse,
@@ -205,6 +207,7 @@ _TABLES = {
     6: "holding registers",
     15: "coils",
     16: "holding registers",
+    22: "holding registers",
 }
 
 
@@ -775,6 +778,50 @@ class AIOModbusClient:
             WriteMultipleRegisters, address, self.holding_offset, values
         )
         return await self.request(request, uid=uid)
+
+    async def mask_write_register(
+        self, address: int, and_mask: int, or_mask: int, *, uid: int | None = None
+    ) -> MaskWriteRegisterResponse:
+        """
+        Change some of the bits of one holding register (function code 22). Bits that
+        are 1 in `and_mask` stay the same, the others get the value that they have in
+        `or_mask`. `write_register_bits` calculates these masks for you.
+
+        The device does this in one step, so changes by others are not lost. Not every
+        device supports it.
+        """
+        masks: list[int] = []
+        for mask in (and_mask, or_mask):
+            if not (-0x8000 <= mask <= 0xFFFF):
+                raise ValueError("Masks must be between -32768 and 65535")
+            data = struct.pack(f"{self.byteorder}H", mask & 0xFFFF)
+            masks.append(int.from_bytes(data, "big"))
+        request = _create_request(
+            lambda address, masks: MaskWriteRegister(address, *masks),
+            address,
+            self.holding_offset,
+            masks,
+        )
+        return await self.request(request, uid=uid)
+
+    async def write_register_bits(
+        self, address: int, bits: Mapping[int, bool], *, uid: int | None = None
+    ) -> MaskWriteRegisterResponse:
+        """
+        Change some of the bits of one holding register, and leave the others as they
+        are (function code 22). For example, `{3: True, 7: False}` turns bit 3 on and
+        bit 7 off. Bit 0 is the least significant one, as for `read_register_bits`.
+
+        The device does this in one step, so changes by others are not lost. Not every
+        device supports it.
+        """
+        if not bits:
+            raise ValueError("There should be at least one bit")
+        if not all(bit in range(16) for bit in bits):
+            raise ValueError(f"Bits should be 0 to 15, not {sorted(bits)}")
+        changed = sum(1 << bit for bit in bits)
+        on = sum(1 << bit for bit, value in bits.items() if value)
+        return await self.mask_write_register(address, ~changed & 0xFFFF, on, uid=uid)
 
     async def _write_sequence(
         self, address: int, dtype: str, values: Sequence[Any], uid: int | None

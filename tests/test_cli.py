@@ -25,6 +25,7 @@ from aiomb.exception import (
     ModbusException,
 )
 from aiomb.functions import (
+    MaskWriteRegister,
     ReadCoils,
     ReadDiscreteInputs,
     ReadHoldingRegisters,
@@ -292,6 +293,17 @@ async def test_proxy_command(server, caplog, capsys):
             WriteMultipleRegisters(65534, b"\0\1\0\2"),
             IllegalDataAddressException(16),
             "write holding (16)  65534-65535  1 2 -> error 2: illegal data address",
+        ),
+        (
+            MaskWriteRegister(3, 0xFF77, 8),
+            None,
+            "mask holding (22)   3            and 0xff77 or 0x0008",
+        ),
+        (
+            MaskWriteRegister(3, 0, 0),
+            IllegalDataAddressException(22),
+            "mask holding (22)   3            and 0x0000 or 0x0000"
+            " -> error 2: illegal data address",
         ),
         (
             ReadDiscreteInputs(0, 1),

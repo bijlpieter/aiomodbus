@@ -197,6 +197,30 @@ class WriteMultipleRegistersResponse(WriteMultipleResponse):
     FUNCTION_CODE = 16
 
 
+class MaskWriteRegisterResponse(ModbusResponse):
+    """The response to `MaskWriteRegister`."""
+
+    FUNCTION_CODE = 22
+
+    def __init__(self, address: int, and_mask: int, or_mask: int) -> None:
+        self.address = address
+        self.and_mask = and_mask
+        self.or_mask = or_mask
+
+    @classmethod
+    def decode_response(cls, data: bytes) -> Self:
+        if len(data) != 6:
+            raise ServerResponseError(
+                f"Server sent invalid response, length should be 6, but is: {len(data)}"
+            )
+        return cls(*struct.unpack(">HHH", data))
+
+    def to_bytes(self) -> bytes:
+        return struct.pack(
+            ">BHHH", self.FUNCTION_CODE, self.address, self.and_mask, self.or_mask
+        )
+
+
 class ModbusRequest[R: ModbusResponse](PrettyRepr):
     """Base class of all requests, `R` is the type of the response."""
 
@@ -557,6 +581,45 @@ class WriteMultipleRegisters(WriteRequest[WriteMultipleRegistersResponse]):
             byte_count,
         )
         return start + self.values
+
+
+class MaskWriteRegister(WriteRequest[MaskWriteRegisterResponse]):
+    """
+    Changes some of the bits of one holding register (function code 22). Bits that are 1
+    in `and_mask` stay the same, the others get the value that they have in `or_mask`.
+    """
+
+    FUNCTION_CODE = 22
+    RESPONSE = MaskWriteRegisterResponse
+
+    def __init__(self, address: int, and_mask: int, or_mask: int) -> None:
+        _check_addresses(self.FUNCTION_CODE, address)
+        for mask in (and_mask, or_mask):
+            if not (0 <= mask <= 0xFFFF):
+                raise IllegalDataValueException(
+                    self.FUNCTION_CODE, f"Mask {mask} should be between 0 and 65535"
+                )
+        self.address = address
+        self.and_mask = and_mask
+        self.or_mask = or_mask
+
+    def apply(self, value: int) -> int:
+        """The new value of a register, as an unsigned big-endian integer."""
+        return (value & self.and_mask) | (self.or_mask & ~self.and_mask)
+
+    def expected_response(self) -> MaskWriteRegisterResponse:
+        return MaskWriteRegisterResponse(self.address, self.and_mask, self.or_mask)
+
+    @classmethod
+    def decode_request(cls, data: bytes) -> Self:
+        if len(data) != 6:
+            raise IllegalDataValueException(cls.FUNCTION_CODE, "Not exactly 6 bytes")
+        return cls(*struct.unpack(">HHH", data))
+
+    def to_bytes(self) -> bytes:
+        return struct.pack(
+            ">BHHH", self.FUNCTION_CODE, self.address, self.and_mask, self.or_mask
+        )
 
 
 FC_TO_CLS = {

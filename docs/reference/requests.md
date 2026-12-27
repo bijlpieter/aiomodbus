@@ -13,6 +13,7 @@ Each function code has a request and a response class in `aiomb.functions`. See 
 | 6    | `WriteSingleRegister`    | `WriteSingleRegisterResponse`    |
 | 15   | `WriteMultipleCoils`     | `WriteMultipleCoilsResponse`     |
 | 16   | `WriteMultipleRegisters` | `WriteMultipleRegistersResponse` |
+| 22   | `MaskWriteRegister`      | `MaskWriteRegisterResponse`      |
 
 ## Requests
 
@@ -70,6 +71,12 @@ All requests have the methods of `ModbusRequest`.
       inherited_members: true
       filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
+::: aiomb.functions.MaskWriteRegister
+    options:
+      heading_level: 3
+      inherited_members: true
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
+
 ## Responses
 
 All responses have the methods of `ModbusResponse`.
@@ -121,6 +128,12 @@ All responses have the methods of `ModbusResponse`.
       filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
 
 ::: aiomb.functions.WriteMultipleRegistersResponse
+    options:
+      heading_level: 3
+      inherited_members: true
+      filters: ["!^_", "!^(parse_request|fc|decode_request|decode_response)$"]
+
+::: aiomb.functions.MaskWriteRegisterResponse
     options:
       heading_level: 3
       inherited_members: true

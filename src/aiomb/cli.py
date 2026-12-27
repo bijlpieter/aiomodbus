@@ -19,6 +19,7 @@ from aiomb.exception import (
     ModbusException,
 )
 from aiomb.functions import (
+    MaskWriteRegister,
     ModbusRequest,
     ModbusResponse,
     ReadBitsResponse,
@@ -60,6 +61,7 @@ ACTIONS = {
     6: "write holding",
     15: "write coil",
     16: "write holding",
+    22: "mask holding",
 }
 DIM, RED, YELLOW = "2", "31", "33"  # ANSI codes
 MAX_LOGGED = 16
@@ -124,6 +126,8 @@ def describe(
     outcome = " ".join(map(str, values[:limit]))
     if len(values) > limit:
         outcome += f" ... ({len(values) - limit} more)"
+    if isinstance(request, MaskWriteRegister):
+        outcome = f"and {request.and_mask:#06x} or {request.or_mask:#06x}"
     if isinstance(result, ModbusException):
         # Such as "illegal data address", without the name if the code is unknown
         name = type(result).__name__.removesuffix("Exception")

@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): from 1.0.0 on, only a new major version can break
 existing code.
 
+## Unreleased
+
+- **Change some bits of a register** in one step, with `write_register_bits` or `mask_write_register` (function code 22).
+- **Servers** support function code 22 as well. It uses your existing methods, override `mask_write_register_request` to
+  change that.
+- **Proxies** now pass on function code 22, which they refused before. Check your own rules: those that refuse every
+  `WriteRequest` include it, those that check for specific requests do not.
+- The memory and specification servers handle writes of registers one at a time, so clients wait for each other if
+  `on_write_registers` or `on_write` takes long.
+
 ## 1.0.0 (2026-12-23)
 
 The first stable release. The 0.x versions were prototypes with a different API, so their changes are not listed.
