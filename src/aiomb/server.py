@@ -14,6 +14,7 @@ from aiomb.exception import (
     ServerDeviceFailureException,
 )
 from aiomb.functions import (
+    MaskWriteRegister,
     ModbusRequest,
     ModbusResponse,
     ReadCoils,
@@ -60,8 +61,8 @@ class AIOModbusServer:
     error to the client. For full control, override `handle` instead.
 
     Use `async with` to run it alongside other code, or `serve_forever` to only run the
-    server. The requests of each client are handled one at a time,
-    but it can already send the next ones.
+    server. The requests of each client are handled one at a time, but it can already
+    send the next ones.
 
     Args:
         host: Interface to listen on, use "0.0.0.0" for all IPv4 interfaces.
@@ -193,6 +194,20 @@ class AIOModbusServer:
         """
         self._check_unimplemented()
 
+    async def mask_write_register_request(
+        self, address: int, and_mask: int, or_mask: int, uid: int
+    ) -> None:
+        """
+        Change some of the bits of one holding register (function code 22). Bits that
+        are 1 in `and_mask` stay the same, the others get the value that they have in
+        `or_mask`. Calls `read_holding_registers_request` and
+        `write_single_register_request` by default.
+        """
+        data = await self.read_holding_registers_request(address, 1, uid)
+        value = int.from_bytes(data, "big")
+        value = (value & and_mask) | (or_mask & ~and_mask)
+        await self.write_single_register_request(address, value.to_bytes(2, "big"), uid)
+
     async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
         """
         Calls the method for the type of request. Override this to handle the request
@@ -224,6 +239,11 @@ class AIOModbusServer:
             case WriteMultipleRegisters():
                 await self.write_multiple_registers_request(
                     address, request.values, uid
+                )
+                return request.expected_response()
+            case MaskWriteRegister():
+                await self.mask_write_register_request(
+                    address, request.and_mask, request.or_mask, uid
                 )
                 return request.expected_response()
         raise IllegalFunctionException(request.FUNCTION_CODE)
@@ -392,7 +412,26 @@ class AIOModbusServer:
             await asyncio.Future()
 
 
-class AIOModbusMemoryServer(AIOModbusServer):
+class _StorageServer(AIOModbusServer):
+    """
+    Handles writes of registers one at a time, also those of different clients. A mask
+    write first reads the register, so another write in the meantime would be lost.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._write_lock = asyncio.Lock()
+
+    async def handle(self, request: ModbusRequest, uid: int) -> ModbusResponse:
+        if isinstance(
+            request, WriteSingleRegister | WriteMultipleRegisters | MaskWriteRegister
+        ):
+            async with self._write_lock:
+                return await super().handle(request, uid)
+        return await super().handle(request, uid)
+
+
+class AIOModbusMemoryServer(_StorageServer):
     """
     A server that keeps all values in memory. Clients read and write the memory, and so
     can you, with `holding`, `input`, `coils` and `discrete`. For example,
@@ -552,7 +591,7 @@ class AIOModbusDummy(AIOModbusMemoryServer):
         self.discrete[:] = [False, True] * (SIZE // 2)
 
 
-class AIOModbusSpecificationServer[S: Specification](AIOModbusServer):
+class AIOModbusSpecificationServer[S: Specification](_StorageServer):
     """
     Serves the values of a specification. Changes to `values` are visible to clients
     right away, and values that clients write end up in `values`.

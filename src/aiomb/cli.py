@@ -19,6 +19,7 @@ from aiomb.exception import (
     ModbusException,
 )
 from aiomb.functions import (
+    MaskWriteRegister,
     ModbusRequest,
     ModbusResponse,
     ReadBitsResponse,
@@ -60,6 +61,7 @@ ACTIONS = {
     6: "write holding",
     15: "write coil",
     16: "write holding",
+    22: "mask holding",
 }
 DIM, RED, YELLOW = "2", "31", "33"  # ANSI codes
 MAX_LOGGED = 16
@@ -124,6 +126,8 @@ def describe(
     outcome = " ".join(map(str, values[:limit]))
     if len(values) > limit:
         outcome += f" ... ({len(values) - limit} more)"
+    if isinstance(request, MaskWriteRegister):
+        outcome = f"and {request.and_mask:#06x} or {request.or_mask:#06x}"
     if isinstance(result, ModbusException):
         # Such as "illegal data address", without the name if the code is unknown
         name = type(result).__name__.removesuffix("Exception")
@@ -404,6 +408,12 @@ def add_client_arguments(parser: argparse.ArgumentParser, tables: list[str]) -> 
         "--gain", type=float, default=1, help="stored values are divided by this"
     )
     parser.add_argument("--uid", type=parse_int, default=1, help="unit ID, default: 1")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="log the bytes that are sent and received",
+    )
     for name in ("byteorder", "wordorder"):
         parser.add_argument(
             f"--{name}", choices=[*ORDERS], default="big", help="default: big"
@@ -518,6 +528,9 @@ def print_error(error: Exception, args: argparse.Namespace) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = make_parser()
     args = check_arguments(parser.parse_args(argv), parser.error)
+    if args.verbose and args.run in (run_read, run_write):
+        set_up_logging()
+        logging.getLogger("aiomb.client").setLevel(logging.DEBUG)
     try:
         asyncio.run(args.run(args))
     except KeyboardInterrupt:

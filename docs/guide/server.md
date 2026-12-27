@@ -81,6 +81,40 @@ print(server.discrete[2:4])  #> [True, True]
   them then, if it reads them with one request. The memory is not meant to be changed from other threads.
 - Everything starts at `0` or `False`, and is lost when your program stops. All unit IDs share the same memory.
 
+### Bits in registers
+
+`write_register_bits` changes some bits of a register, and `read_register_bits` returns all of them, as in the
+[client](client.md#some-bits-of-a-register). There is no method to toggle a bit, but the operators of Python work too:
+
+```py
+server.holding[20] = 0b1010_0001
+server.holding.write_register_bits(20, {3: True, 7: False})
+print(server.holding.read_register_bits(20)[:4])  #> [True, False, False, True]
+
+server.holding[20] ^= 1 << 0  # toggle bit 0
+print(bin(server.holding[20]))  #> 0b101000
+
+server.coils[3] = not server.coils[3]  # a coil is a single bit
+```
+
+If each bit has a meaning, use a `Flag` as [enum](registers.md#enums):
+
+```py
+from enum import Flag
+
+
+class Status(Flag):
+    RUNNING = 1
+    ALARM = 8
+
+
+STATUS = Register(address=21, enum=Status)
+
+server.holding.write(STATUS, Status.RUNNING)
+server.holding.write(STATUS, server.holding.read(STATUS) | Status.ALARM)
+print(server.holding[21])  #> 9
+```
+
 ### Responding to writes
 
 Override `on_write_registers` or `on_write_coils` to do something when a client writes, or to refuse it:
@@ -94,16 +128,44 @@ class Thermostat(AIOModbusMemoryServer):
     async def on_write_registers(
         self, addresses: range, new: RegisterMemory, uid: int
     ) -> None:
-        if new.read_f32(10) > 80:
+        old_setpoint, setpoint = self.holding.read_f32(10), new.read_f32(10)
+        if setpoint > 80:
             raise IllegalDataValueException()
-        if 10 in addresses:
-            old = self.holding.read_f32(10)
-            print(f"Setpoint changes from {old} to {new.read_f32(10)}")
+        if setpoint != old_setpoint:
+            print(f"Setpoint changes from {old_setpoint} to {setpoint}")
 ```
+
+Registers are written one at a time, so other clients wait until `on_write_registers` is done. Do not write to the
+server itself with a client in there: it would wait for its own request, and fail after the `handle_timeout`. Change
+`self.holding` instead.
 
 These are called just before the values are stored. `new` is a copy of the memory that already has the new
 values, while `self.holding` still has the old ones. If you raise a [Modbus exception](errors.md), nothing is
 stored and the client gets that error.
+
+`addresses` are all the addresses that the client wrote, also if they keep the same value. Compare `new` with the
+memory to find out which ones change:
+
+```py
+from aiomb.memory import BitMemory
+
+
+class ChangeLogger(AIOModbusMemoryServer):
+    async def on_write_registers(
+        self, addresses: range, new: RegisterMemory, uid: int
+    ) -> None:
+        changed = [a for a in addresses if new[a] != self.holding[a]]
+        print(f"Changed registers: {changed}")
+
+    async def on_write_coils(self, addresses: range, new: BitMemory, uid: int) -> None:
+        changed = {a: new[a] for a in addresses if new[a] != self.coils[a]}
+        print(f"Changed coils: {changed}")
+```
+
+For a value that takes up several registers, compare the value itself, as the thermostat does. Often only some of its
+registers change, and a client can also write just one of them.
+
+To work with names instead of addresses, [serve a specification](#serving-a-specification).
 
 ## Answering requests yourself
 
@@ -161,9 +223,13 @@ the unit ID as `uid`:
 | 6    | `write_single_register_request`    | `address`, `value`: 2 `bytes` | `None` |
 | 15   | `write_multiple_coils_request`     | `address`, `values`: a `list[bool]` | `None` |
 | 16   | `write_multiple_registers_request` | `address`, `values`: `bytes` | `None` |
+| 22   | `mask_write_register_request`      | `address`, `and_mask`, `or_mask` | `None` |
 
 - Return exactly `quantity` values, or 2 bytes for each register.
 - The methods to write a single value call the ones for multiple values, so you normally only need the latter.
+- `mask_write_register_request` changes some bits of a register. By default it reads the register and writes the result
+  with the other methods, so you normally do not need it. If your methods `await` something, another client can
+  write in between; override it if your storage can change bits in one step.
 - Addresses are zero-based, as they are sent.
 - Raise a [Modbus exception](errors.md) to send that error to the client. Any other exception,
   a result with the wrong length or a timeout is sent as `ServerDeviceFailureException`.

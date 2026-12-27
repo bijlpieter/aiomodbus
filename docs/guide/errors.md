@@ -20,6 +20,8 @@ except ModbusException as exc:
 | `OSError`                     | Connecting failed or the connection was lost                   |
 | `asyncio.IncompleteReadError` | The server closed the connection during a request              |
 
+To see what the device sent, turn on the [log of the client](client.md#logging).
+
 Requests are validated before they are sent, so an invalid address or quantity raises a
 `ModbusException` subclass without contacting the server.
 

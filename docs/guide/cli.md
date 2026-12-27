@@ -40,6 +40,7 @@ aiomb read 192.168.1.50 0 --watch 2                  # repeat every 2 seconds
 | `--byteorder`, `--wordorder` | `big` (default) or `little`, see [byte and word order](client.md#byte-and-word-order). Text and bytes only use `--byteorder` |
 | `--addressing` | `zero-based` (default), `one-based` or `prefix-convention`, see [addressing](client.md#addressing) |
 | `--timeout`    | In seconds, 5 by default                                                     |
+| `--verbose`    | Log the bytes that are sent and received, see [logging](client.md#logging)   |
 | `--watch`      | Repeat after this many seconds, until you press Ctrl+C                       |
 
 `--type bits` shows the bits of each register, with bit 0 on the right. If you do not know how a device

@@ -16,6 +16,7 @@ from aiomb.exception import (
 )
 from aiomb.functions import (
     FC_TO_CLS,
+    MaskWriteRegister,
     ModbusRequest,
     ReadCoils,
     ReadHoldingRegisters,
@@ -44,6 +45,8 @@ HOST = "127.0.0.1"
         ("10 0000 0002 02 0000", "byte count"),
         ("10 0000 0001 02 00", "byte count"),
         ("10 0000 0000 00", "quantity 0"),
+        ("16 0004 00F2 00", "6 bytes"),
+        ("16 0004 00F2 0025 00", "6 bytes"),
     ],
 )
 def test_requests(pdu, message):
@@ -92,6 +95,12 @@ def test_random_requests_only_raise_modbus_exceptions():
         (
             WriteMultipleRegisters(3, b"\0\1"),
             "10 0004 0001",
+            "does not match expected",
+        ),
+        (MaskWriteRegister(4, 0xF2, 0x25), "16 0004 00F2", "length should be 6"),
+        (
+            MaskWriteRegister(4, 0xF2, 0x25),
+            "16 0004 00F2 0024",
             "does not match expected",
         ),
     ],

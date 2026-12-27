@@ -85,6 +85,12 @@ async def test_client_all_functions():
         assert await client.read_u16(10) == 0xABCD
         assert await client.read_u16(300, table="input") == 300
 
+        await client.write_u16(10, 0x01A1)
+        await client.mask_write_register(10, 0xFF77, 0x0008)
+        assert await client.read_u16(10) == 0x0129
+        await client.write_register_bits(10, {0: False, 15: True})
+        assert await client.read_u16(10) == 0x8128
+
         await client.write_u16(0xFFFF, 5)
         assert await client.read_u16(0xFFFF) == 5
 
@@ -199,6 +205,11 @@ async def test_server_all_functions():
             assert response.registers == registers
             assert not (await client.write_register(0, 0xABCD)).isError()
             assert server.holding[0] == 0xABCD
+            response = await client.mask_write_register(
+                address=0, and_mask=0x00F2, or_mask=0x0025
+            )
+            assert not response.isError()
+            assert server.holding[0] == 0xABCD & 0x00F2 | 0x0025 & ~0x00F2
             response = await client.read_input_registers(300, count=2)
             assert response.registers == [300, 301]
         finally:
@@ -274,7 +285,7 @@ INVALID = [
 
 
 def make_random_request(rng: random.Random) -> bytes:
-    fc = rng.choice([1, 2, 3, 4, 5, 6, 15, 16])
+    fc = rng.choice([1, 2, 3, 4, 5, 6, 15, 16, 22])
     address = rng.randrange(300)
     if fc <= 4:
         quantity = rng.randint(1, 2000 if fc <= 2 else 125)
@@ -283,6 +294,9 @@ def make_random_request(rng: random.Random) -> bytes:
         return struct.pack(">BHH", fc, address, rng.choice([0, 0xFF00]))
     if fc == 6:
         return struct.pack(">BHH", fc, address, rng.randrange(0x10000))
+    if fc == 22:
+        masks = rng.randrange(0x10000), rng.randrange(0x10000)
+        return struct.pack(">BHHH", fc, address, *masks)
     if fc == 15:
         quantity = rng.randint(1, 1968)
         bits = rng.getrandbits(quantity).to_bytes((quantity + 7) // 8, "little")

@@ -2,7 +2,7 @@
 
 import re
 import struct
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 type Order = Literal["<", ">"]
@@ -67,6 +67,24 @@ def unpack_bits(data: bytes, quantity: int) -> list[bool]:
         byte_index, bit_index = divmod(i, 8)
         values[i] = (data[byte_index] >> bit_index) & 1 == 1
     return values
+
+
+def get_bit_masks(bits: Mapping[int, bool]) -> tuple[int, int]:
+    """
+    The masks to change some of the bits of a register: the bits to keep, and those that
+    are turned on.
+    """
+    if not bits:
+        raise ValueError("There should be at least one bit")
+    if not all(bit in range(16) for bit in bits):
+        raise ValueError(f"Bits should be 0 to 15, not {sorted(bits)}")
+    changed = sum(1 << bit for bit in bits)
+    return 0xFFFF & ~changed, sum(1 << bit for bit, value in bits.items() if value)
+
+
+def unpack_registers(values: Sequence[int]) -> list[bool]:
+    """The 16 bits of each register, starting at the least significant one."""
+    return [bool(value >> bit & 1) for value in values for bit in range(16)]
 
 
 def swap_bytes(data: bytes) -> bytes:

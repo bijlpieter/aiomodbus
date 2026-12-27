@@ -88,7 +88,7 @@ The [specification guide](https://bijlpieter.github.io/aiomodbus/guide/specifica
 - **A command line tool** to read, write and simulate a device without writing code.
 - **No dependencies** and fully type hinted.
 
-Function codes `1`, `2`, `3`, `4`, `5`, `6`, `15` and `16` are supported, which covers all the common read and write
+Function codes `1`, `2`, `3`, `4`, `5`, `6`, `15`, `16` and `22` are supported, which covers all the common read and write
 operations. Modbus RTU is not (yet) supported.
 
 ## Installation

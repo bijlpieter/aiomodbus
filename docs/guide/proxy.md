@@ -73,6 +73,8 @@ class HouseProxy(AIOModbusProxy):
         return await super().route(request, uid)
 ```
 
+- `WriteRequest` includes all function codes that write, also those that a later version of `aiomb` adds. Checking for
+  specific requests instead, such as `WriteSingleRegister`, would let the others through.
 - A request goes to one device as a whole, so decide what to do with those that cover addresses of two.
 - Coils, discrete inputs, holding registers and input registers all have their own addresses. Check the type
   of the request if you want to tell them apart.

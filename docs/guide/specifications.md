@@ -33,6 +33,8 @@ in the specification raises a `TypeError` when the class is defined.
 
 `i8` and `u8` fields should come in pairs, since each register holds two.
 
+The fields can have [any order](#order-of-the-fields), they do not have to be sorted by address.
+
 ## Limits and missing values
 
 The [limits and `nan`](registers.md#limits-and-missing-values) of a `Register` are copied to the
@@ -253,7 +255,7 @@ Any others take several requests, so the device may change values in between.
 
 If your device supports several requests at the same time, raise the
 [`max_concurrent`](client.md#concurrent-requests) of the client. A specification that takes several requests is then
-read much faster. Writes are always sent one after the other, in the order of the fields, and stop at the first error.
+read much faster. Writes are always sent one after the other, and stop at the first error.
 
 If your device allows reading the unused addresses in between, set `max_gap` to read
 across gaps of up to that many addresses:
@@ -270,6 +272,36 @@ sensors = await client.read(Sensors)  # one request, for addresses 0 up to and i
 Many devices reject such reads with an `IllegalDataAddressException`, so this is off by
 default. Writes never span gaps, as that would overwrite the registers in between. For nested
 specifications, only the `max_gap` of the outermost one is used.
+
+### Order of the fields
+
+You can define fields in any order, such as address 20 before address 10. It makes no difference for reading, but it
+does for writing:
+
+- **Reads** are sorted by address, so adjacent values are always combined.
+- **Writes** follow the order of the fields, as that can matter to a device. Only adjacent values that are also defined
+  after each other, by increasing address, are combined. The order of the names in `only` does not matter.
+
+This device needs its setpoint before it is started, although the address of the setpoint is higher:
+
+```py
+class Fan(Specification):
+    speed: Annotated[int, Register(address=31)]
+    start: Annotated[int, Register(address=30)]
+
+
+fan = await client.read(Fan)  # one request, for addresses 30 and 31
+fan.speed = 1500
+fan.start = 1
+await client.write(fan)  # two requests, first address 31 and then address 30
+```
+
+If the order does not matter to your device, sort adjacent fields by address, so they are written with one request.
+
+!!! warning "Fields without an address"
+
+    A field without its own `Register` follows the field that is defined just before it, not the one with the highest
+    address. If `Fan` had another field after `start`, it would be at address 31, the same as `speed`.
 
 ## Listing all fields
 
