@@ -7,6 +7,8 @@ existing code.
 
 - **Change some bits of a register** in one step, with `write_register_bits` or `mask_write_register` (function code 22).
 - The memory of a server has `read_register_bits` and `write_register_bits` too.
+- **The client logs** what it sends and receives to `aiomb.client`, at the `DEBUG` level. `aiomb read` and `aiomb write`
+  show it with `--verbose`.
 - **Servers** support function code 22 as well. It uses your existing methods, override `mask_write_register_request` to
   change that.
 - **Proxies** now pass on function code 22, which they refused before. Check your own rules: those that refuse every

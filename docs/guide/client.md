@@ -354,3 +354,36 @@ A request that times out or is cancelled does not affect other requests.
 If a request exceeds the `timeout` of the client and nothing was received in the meantime, the connection may
 be dead. The next request then opens a new one. This does not happen if you use `asyncio.timeout`, as you can
 stop waiting for any reason. Call `reconnect()` to force a new connection yourself.
+
+## Logging
+
+If a value looks wrong or a request fails, you can see what is sent and received. The client logs this to the standard
+`aiomb.client` logger, at the `DEBUG` level:
+
+```py
+import logging
+
+logging.basicConfig(format="%(asctime)s %(message)s")
+logging.getLogger("aiomb.client").setLevel(logging.DEBUG)
+```
+
+Reading an `f32` from address 100, and then a register that does not exist, looks like this:
+
+```
+12:30:01,412 192.168.1.50:502 connected
+12:30:01,413 192.168.1.50:502 unit 1 #1 > 03 00 64 00 02
+12:30:01,425 192.168.1.50:502 unit 1 #1 < 03 04 41 ac 00 00 (12.1 ms)
+12:30:01,426 192.168.1.50:502 unit 1 #2 > 03 23 28 00 01
+12:30:01,437 192.168.1.50:502 unit 1 #2 < 83 02 (11.3 ms)
+12:30:01,438 192.168.1.50:502 disconnected: closed by the client
+```
+
+- `>` is a request and `<` a response. The number after `#` is the transaction ID, which shows what belongs together if
+  requests run concurrently.
+- The bytes are hexadecimal and start with the function code. The first request reads (`03`) from address 100 (`00 64`)
+  2 registers (`00 02`). The response has 4 bytes (`04`) with the value.
+- A response that starts with `8` or `9` is an error, followed by its [code](errors.md). Here `83 02` is error 2 for
+  function code 3.
+- Addresses are shown as they are sent, so after subtracting the offset of [addressing](#addressing).
+
+The [command line](cli.md) shows the same with `aiomb read --verbose`.

@@ -1,7 +1,9 @@
 """The Modbus TCP client."""
 
 import asyncio
+import logging
 import struct
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from typing import Any, Self, overload
@@ -61,6 +63,8 @@ from aiomb.util import (
     unpack_registers,
 )
 
+logger = logging.getLogger(__name__)
+
 # None is a valid value, for registers with a nan
 _MISSING: Any = object()
 
@@ -68,7 +72,8 @@ _MISSING: Any = object()
 class Connection:
     """
     A single TCP connection, matches responses to requests by transaction ID. It closes
-    itself if there are no requests for `idle_timeout` seconds.
+    itself if there are no requests for `idle_timeout` seconds. The `name` is shown in
+    the log.
     """
 
     def __init__(
@@ -76,7 +81,10 @@ class Connection:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         idle_timeout: float | None = None,
+        name: str = "",
     ):
+        self._name = name
+        self._is_closed = False
         self._reader = reader
         self._writer = writer
         self._idle_timeout = idle_timeout
@@ -89,11 +97,20 @@ class Connection:
 
         self._reader_task = asyncio.create_task(self._read_loop())
         self._start_idle_timer()
+        logger.debug("%s connected", name)
+
+    def _close(self, reason: str) -> None:
+        """Close the connection, only the first reason is logged."""
+        if not self._is_closed:
+            self._is_closed = True
+            logger.debug("%s disconnected: %s", self._name, reason)
+        self._writer.close()
 
     def _start_idle_timer(self) -> None:
         if self._idle_timeout is not None and not self.is_closing():
             loop = asyncio.get_running_loop()
-            self._idle_timer = loop.call_later(self._idle_timeout, self._writer.close)
+            reason = f"no requests for {self._idle_timeout:g} s"
+            self._idle_timer = loop.call_later(self._idle_timeout, self._close, reason)
 
     def _stop_idle_timer(self) -> None:
         if self._idle_timer is not None:
@@ -105,7 +122,7 @@ class Connection:
         self._is_retired = True
         if self._active == 0:
             self._stop_idle_timer()
-            self._writer.close()
+            self._close("replaced after a timeout")
 
     def is_closing(self) -> bool:
         return self._writer.is_closing()
@@ -123,7 +140,7 @@ class Connection:
             self._active -= 1
             if self._active == 0:
                 if self._is_retired:
-                    self._writer.close()
+                    self._close("replaced after a timeout")
                 else:
                     self._start_idle_timer()
 
@@ -152,10 +169,28 @@ class Connection:
         )
         future = asyncio.get_running_loop().create_future()
         self._pending[transaction_id] = future
+
+        is_logged = logger.isEnabledFor(logging.DEBUG)
+        name = f"{self._name} unit {uid} #{transaction_id}" if is_logged else ""
+        start = time.perf_counter()
         try:
+            if is_logged:
+                logger.debug("%s > %s", name, pdu.hex(" "))
             self._writer.write(header.to_bytes() + pdu)
             await self._writer.drain()
-            return await future
+            header, response = await future
+            if is_logged:
+                ms = 1000 * (time.perf_counter() - start)
+                logger.debug("%s < %s (%.1f ms)", name, response.hex(" "), ms)
+            return header, response
+        except BaseException as e:
+            if is_logged:
+                # A timeout of the client also cancels the request
+                is_cancelled = isinstance(e, asyncio.CancelledError)
+                reason = "timeout or cancelled" if is_cancelled else _explain(e)
+                ms = 1000 * (time.perf_counter() - start)
+                logger.debug("%s no response after %.1f ms: %s", name, ms, reason)
+            raise
         finally:
             del self._pending[transaction_id]
 
@@ -175,11 +210,15 @@ class Connection:
                 future = self._pending.get(header.transaction_id)
                 if future is not None and not future.done():
                     future.set_result((header, pdu))
+                elif logger.isEnabledFor(logging.DEBUG):
+                    name = f"{self._name} unit {header.unit_id}"
+                    text = f"{name} #{header.transaction_id} < {pdu.hex(' ')}"
+                    logger.debug("%s (ignored, no request is waiting for this)", text)
         except Exception as exc:
             error = exc
         finally:
             self._stop_idle_timer()
-            self._writer.close()
+            self._close(_explain(error))
             self._fail_pending(error)
 
     def _fail_pending(self, error: Exception) -> None:
@@ -191,12 +230,19 @@ class Connection:
     async def close(self) -> None:
         """Close the connection, requests in progress fail with a `ConnectionError`."""
         self._stop_idle_timer()
-        self._writer.close()
+        self._close("closed by the client")
         self._fail_pending(ConnectionError("Connection is closed"))
         self._reader_task.cancel()
         await asyncio.wait([self._reader_task])
         with suppress(OSError):
             await self._writer.wait_closed()
+
+
+def _explain(error: BaseException) -> str:
+    """A short text for the log."""
+    if isinstance(error, asyncio.IncompleteReadError):
+        return "closed by the server"
+    return str(error) or type(error).__name__
 
 
 # By function code
@@ -1160,7 +1206,10 @@ class AIOModbusClient:
         async with self._connect_lock:
             if self._connection is None or self._connection.is_closing():
                 reader, writer = await asyncio.open_connection(self.host, self.port)
-                self._connection = Connection(reader, writer, self.idle_timeout)
+                host = f"[{self.host}]" if ":" in self.host else self.host
+                self._connection = Connection(
+                    reader, writer, self.idle_timeout, f"{host}:{self.port}"
+                )
             return self._connection
 
     def _retire(self, connection: Connection) -> None:
