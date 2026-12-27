@@ -81,6 +81,40 @@ print(server.discrete[2:4])  #> [True, True]
   them then, if it reads them with one request. The memory is not meant to be changed from other threads.
 - Everything starts at `0` or `False`, and is lost when your program stops. All unit IDs share the same memory.
 
+### Bits in registers
+
+`write_register_bits` changes some bits of a register, and `read_register_bits` returns all of them, as in the
+[client](client.md#some-bits-of-a-register). There is no method to toggle a bit, but the operators of Python work too:
+
+```py
+server.holding[20] = 0b1010_0001
+server.holding.write_register_bits(20, {3: True, 7: False})
+print(server.holding.read_register_bits(20)[:4])  #> [True, False, False, True]
+
+server.holding[20] ^= 1 << 0  # toggle bit 0
+print(bin(server.holding[20]))  #> 0b101000
+
+server.coils[3] = not server.coils[3]  # a coil is a single bit
+```
+
+If each bit has a meaning, use a `Flag` as [enum](registers.md#enums):
+
+```py
+from enum import Flag
+
+
+class Status(Flag):
+    RUNNING = 1
+    ALARM = 8
+
+
+STATUS = Register(address=21, enum=Status)
+
+server.holding.write(STATUS, Status.RUNNING)
+server.holding.write(STATUS, server.holding.read(STATUS) | Status.ALARM)
+print(server.holding[21])  #> 9
+```
+
 ### Responding to writes
 
 Override `on_write_registers` or `on_write_coils` to do something when a client writes, or to refuse it:

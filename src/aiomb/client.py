@@ -55,8 +55,10 @@ from aiomb.util import (
     decode_struct,
     encode_sequence,
     encode_struct,
+    get_bit_masks,
     get_offsets,
     swap_bytes,
+    unpack_registers,
 )
 
 # None is a valid value, for registers with a nan
@@ -515,8 +517,9 @@ class AIOModbusClient:
         the least significant one, so for a single register `bits[3]` is its bit 3. For
         coils and discrete inputs, use `read_bits`.
         """
-        registers = await self._read_sequence(address, "H", quantity, uid, table)
-        return [bool(value >> bit & 1) for value in registers for bit in range(16)]
+        return unpack_registers(
+            await self._read_sequence(address, "H", quantity, uid, table)
+        )
 
     async def read_i8s(
         self,
@@ -815,13 +818,8 @@ class AIOModbusClient:
         The device does this in one step, so changes by others are not lost. Not every
         device supports it.
         """
-        if not bits:
-            raise ValueError("There should be at least one bit")
-        if not all(bit in range(16) for bit in bits):
-            raise ValueError(f"Bits should be 0 to 15, not {sorted(bits)}")
-        changed = sum(1 << bit for bit in bits)
-        on = sum(1 << bit for bit, value in bits.items() if value)
-        return await self.mask_write_register(address, ~changed & 0xFFFF, on, uid=uid)
+        and_mask, or_mask = get_bit_masks(bits)
+        return await self.mask_write_register(address, and_mask, or_mask, uid=uid)
 
     async def _write_sequence(
         self, address: int, dtype: str, values: Sequence[Any], uid: int | None

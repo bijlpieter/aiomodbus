@@ -27,6 +27,7 @@ from aiomb.functions import (
     ModbusRequest,
     WriteRequest,
 )
+from aiomb.memory import RegisterMemory
 
 HOST = "127.0.0.1"
 
@@ -86,6 +87,12 @@ async def test_write_register_bits(byteorder):
                 expected[bit] = on
             assert await client.read_register_bits(7) == expected
             assert server.holding[7] == sum(on << i for i, on in enumerate(expected))
+            assert server.holding.read_register_bits(7) == expected
+
+            # The memory makes the same change
+            server.holding[8] = value
+            server.holding.write_register_bits(8, bits)
+            assert server.holding.read_bytes(8) == server.holding.read_bytes(7)
 
 
 @pytest.mark.parametrize("bits", [{}, {16: True}, {-1: True}, {3: True, 20: False}])
@@ -93,6 +100,24 @@ async def test_invalid_bits(bits):
     client = AIOModbusClient(HOST, 1)
     with pytest.raises(ValueError, match="at least one bit|should be 0 to 15"):
         await client.write_register_bits(0, bits)
+    memory = RegisterMemory()
+    with pytest.raises(ValueError, match="at least one bit|should be 0 to 15"):
+        memory.write_register_bits(0, bits)
+    assert memory[0] == 0
+
+
+def test_memory_bits():
+    memory = RegisterMemory(offset=40001)
+    memory.write_register_bits(40001, {0: True, 15: True})
+    memory.write_register_bits(40002, {1: True})
+    assert memory.read_u16s(40001, 2) == (0x8001, 2)
+    bits = memory.read_register_bits(40001, 2)
+    assert [i for i, on in enumerate(bits) if on] == [0, 15, 17]
+    for address in (40000, 40001 + 0x10000):
+        with pytest.raises(IndexError):
+            memory.write_register_bits(address, {0: True})
+        with pytest.raises(IndexError):
+            memory.read_register_bits(address)
 
 
 async def test_addressing():

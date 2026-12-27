@@ -1,7 +1,7 @@
 """Memory for registers and bits, that a server can share with its clients."""
 
 import copy
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Self, overload
 
 from aiomb.register import (
@@ -26,6 +26,8 @@ from aiomb.util import (
     decode_struct,
     encode_sequence,
     encode_struct,
+    get_bit_masks,
+    unpack_registers,
 )
 
 type Ranges = range | Iterable[range]
@@ -253,6 +255,21 @@ class RegisterMemory(_Memory[RegisterTable]):
         """Write values of different types, bytes skipped with "x" become zeros."""
         encoded = encode_struct(format, values, self.byteorder, self.wordorder)
         self.write_bytes(address, encoded)
+
+    def read_register_bits(self, address: int, quantity: int = 1) -> list[bool]:
+        """
+        Read the bits of one or more registers, 16 for each. Those of a register start
+        at the least significant one.
+        """
+        return unpack_registers(self._read(address, "H", quantity))
+
+    def write_register_bits(self, address: int, bits: Mapping[int, bool]) -> None:
+        """
+        Change some of the bits of one register, and leave the others as they are. For
+        example, `{3: True, 7: False}` turns bit 3 on and bit 7 off.
+        """
+        and_mask, or_mask = get_bit_masks(bits)
+        self[address] = self[address] & and_mask | or_mask
 
     def read_i8s(self, address: int, count: int) -> tuple[int, ...]:
         """Read `count` signed 8-bit integers, `count` should be even."""
