@@ -123,6 +123,29 @@ error, so that you do not lose the other values. It cannot be written, and `vali
 reports it. To convert unknown values yourself, define
 [`_missing_`](https://docs.python.org/3/library/enum.html#enum.Enum._missing_) on the enum.
 
+### Without a register
+
+Members of an `IntEnum` or `IntFlag` are integers, so you can pass them to methods such as `write_u16` directly. When
+reading, you get an integer that you convert yourself:
+
+```py
+from enum import IntEnum
+
+
+class FanSpeed(IntEnum):
+    OFF = 0
+    LOW = 1
+    HIGH = 2
+
+
+await client.write_u16(address=20, value=FanSpeed.HIGH)
+speed = FanSpeed(await client.read_u16(address=20))
+print(speed.name)  #> HIGH
+```
+
+This raises a `ValueError` if the device returns a value that is not in the enum. For a normal `Enum` or `Flag`, write
+its `.value` instead.
+
 ## Text and bytes
 
 A `String` describes text, and `Bytes` any other data that is not a number. Both take up a fixed
